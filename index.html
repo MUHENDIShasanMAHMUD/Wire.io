@@ -99,13 +99,13 @@
           <div class="metric-grid" aria-live="polite">
             <article class="metric-card"><div class="metric-top"><span>BUS VOLTAGE</span><span class="metric-unit">V</span></div><strong id="voltage-value">—</strong><div class="metric-bar"><i id="voltage-bar"></i></div></article>
             <article class="metric-card"><div class="metric-top"><span>BOARD TEMP</span><span class="metric-unit">°C</span></div><strong id="temperature-value">—</strong><div class="metric-bar warm"><i id="temperature-bar"></i></div></article>
-            <article class="metric-card"><div class="metric-top"><span>IMU / AXIS X</span><span class="metric-unit">g</span></div><strong id="axis-x-value">—</strong><div class="metric-bar blue"><i id="axis-x-bar"></i></div></article>
-            <article class="metric-card"><div class="metric-top"><span>IMU / AXIS Y</span><span class="metric-unit">g</span></div><strong id="axis-y-value">—</strong><div class="metric-bar rose"><i id="axis-y-bar"></i></div></article>
-            <article class="metric-card"><div class="metric-top"><span>IMU / AXIS Z</span><span class="metric-unit">g</span></div><strong id="axis-z-value">—</strong><div class="metric-bar violet"><i id="axis-z-bar"></i></div></article>
+            <article class="metric-card"><div class="metric-top"><span>AXIS X</span><span class="metric-unit">RAW</span></div><strong id="axis-x-value">—</strong><div class="metric-bar blue"><i id="axis-x-bar"></i></div></article>
+            <article class="metric-card"><div class="metric-top"><span>AXIS Y</span><span class="metric-unit">RAW</span></div><strong id="axis-y-value">—</strong><div class="metric-bar rose"><i id="axis-y-bar"></i></div></article>
+            <article class="metric-card"><div class="metric-top"><span>AXIS Z</span><span class="metric-unit">RAW</span></div><strong id="axis-z-value">—</strong><div class="metric-bar violet"><i id="axis-z-bar"></i></div></article>
           </div>
           <div class="chart-panel">
-            <div class="panel-heading"><div><span class="eyebrow">OSCILLOSCOPE / 01</span><h2>Multi-channel trace</h2></div><div class="chart-legend"><span><i class="legend-a"></i>Voltage</span><span><i class="legend-b"></i>Temperature</span><span><i class="legend-c"></i>IMU X</span><span><i class="legend-d"></i>IMU Y</span><span><i class="legend-e"></i>IMU Z</span></div></div>
-            <canvas id="scope" aria-label="Live telemetry chart showing voltage, temperature, and IMU X, Y, and Z readings"></canvas>
+            <div class="panel-heading"><div><span class="eyebrow">OSCILLOSCOPE / 01</span><h2>Multi-channel trace</h2></div><div class="chart-legend"><span><i class="legend-a"></i>Voltage</span><span><i class="legend-b"></i>Temperature</span><span><i class="legend-c"></i>Raw X</span><span><i class="legend-d"></i>Raw Y</span><span><i class="legend-e"></i>Raw Z</span></div></div>
+            <canvas id="scope" aria-label="Live telemetry chart showing voltage, temperature, and raw X, Y, and Z axis readings"></canvas>
             <div class="chart-axis"><span>−10 s</span><span>−5 s</span><span id="chart-latest">NOW</span></div>
           </div>
           <div class="bottom-grid">

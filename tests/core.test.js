@@ -7,6 +7,7 @@ import { encodeCommand, MAX_COMMAND_BYTES } from "../src/core/command-codec.js";
 import { ConsoleLogBuffer, MAX_CONSOLE_ENTRIES } from "../src/core/console-log.js";
 import { CHART_CHANNELS, missingChartChannels } from "../src/core/telemetry-mapping.js";
 import { interpolateValueTransition } from "../src/core/chart-interpolation.js";
+import { describeSpatialData } from "../src/core/spatial-status.js";
 
 describe("telemetry parser", () => {
   it("parses JSON and key-value frames into finite numeric values", () => {
@@ -14,6 +15,7 @@ describe("telemetry parser", () => {
       timestamp: 10,
       values: { busV: 3.3 }
     });
+
     expect(parseTelemetryLine("temp=24.5,axisZ=-0.2").values).toEqual({ temp: 24.5, axisZ: -0.2 });
   });
 
@@ -65,6 +67,32 @@ describe("telemetry parser", () => {
     expect(() => parseTelemetryLine('{"timestamp":1e100,"busV":3}')).toThrow("timestamp");
     const manyFrames = JSON.stringify({ frames: Array.from({ length: 130 }, (_, timestamp) => ({ timestamp, busV: 3, temp: 20, axisZ: 0 })) });
     expect(parseSessionText(manyFrames)).toHaveLength(130);
+  });
+});
+
+describe("spatial telemetry status", () => {
+  it("labels complete live axes as telemetry-driven", () => {
+    const state = describeSpatialData({ axisX: 0.2, axisY: -0.3, axisZ: 1 }, "live");
+    expect(state.label).toBe("TELEMETRY-DRIVEN (ax, ay, az)");
+    expect(state.drivesField).toBe(true);
+    expect(state.axes).toEqual({ ax: 0.2, ay: -0.3, az: 1 });
+  });
+
+  it("marks partial and missing live axes unavailable instead of treating them as zero", () => {
+    const partial = describeSpatialData({ ax: 0.4, az: 1.1 }, "live");
+    expect(partial.label).toBe("NON-SPATIAL / PARTIAL DATA · MISSING ay");
+    expect(partial.axes.ay).toBeNull();
+    expect(partial.drivesField).toBe(false);
+    expect(describeSpatialData({}, "live").label).toBe("NO SPATIAL AXES (ax/ay/az missing)");
+  });
+
+  it("identifies simulator axes as placeholder and recorded axes as not live", () => {
+    const simulated = describeSpatialData({ axisZ: 0.2 }, "simulator");
+    expect(simulated.label).toBe("SIMULATED / PLACEHOLDER · NON-SPATIAL / PARTIAL DATA · MISSING ax, ay");
+    expect(simulated.drivesField).toBe(false);
+    const recorded = describeSpatialData({ ax: 0.1, ay: 0.2, az: 0.3 }, "recorded");
+    expect(recorded.label).toBe("RECORDED AXES (ax, ay, az) · NOT LIVE");
+    expect(recorded.drivesField).toBe(true);
   });
 });
 

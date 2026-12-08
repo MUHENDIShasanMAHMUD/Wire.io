@@ -38,6 +38,7 @@ let commandConsole = null;
 let consoleMounting = null;
 let consoleDismissed = false;
 let mappingWarning = "";
+let latestSampleOrigin = "simulator";
 const chartTransitions = new Map();
 let simFrame = 0;
 let chartFrame = 0;
@@ -79,10 +80,38 @@ function currentTransport() {
   return simulatorPaused ? "OFFLINE · PAUSED" : "SIMULATOR · RX ONLY";
 }
 
+function spatialSourceLabel() {
+  if (selectedIndex !== null) return "TIME TRAVEL / RECORDED";
+  if (serialPort?.readable) return "LIVE STREAM · WEBSERIAL · SIMULATOR PAUSED";
+  if (socket?.readyState === WebSocket.OPEN) return "LIVE STREAM · WEBSOCKET · SIMULATOR PAUSED";
+  if (socket?.readyState === WebSocket.CONNECTING || sourceStatus.textContent.includes("CONNECTING")) {
+    return "CONNECTING · SIMULATOR PAUSED";
+  }
+  if (sourceStatus.textContent === "SESSION IMPORTED") return "RECORDED SESSION";
+  if (simulatorPaused) return "SIMULATOR PAUSED · NO LIVE LINK";
+  return "SIMULATOR";
+}
+
+function refreshSpatialView(frame = null) {
+  if (!spatialView) return;
+  const selectedFrame = selectedIndex !== null && buffer.size
+    ? buffer.at(Math.min(selectedIndex, buffer.size - 1))
+    : frame ?? (buffer.size ? buffer.at(buffer.size - 1) : null);
+  let origin = selectedIndex === null ? latestSampleOrigin : "recorded";
+  if (origin === "live" && !serialPort?.readable && socket?.readyState !== WebSocket.OPEN) origin = "recorded";
+  spatialView.update({
+    sample: selectedFrame,
+    source: spatialSourceLabel(),
+    origin,
+    historical: selectedIndex !== null
+  });
+}
+
 function setSource(name, connected) {
   if (sourceStatus) sourceStatus.textContent = name;
   if (statusDot) statusDot.classList.toggle("offline", !connected);
   commandConsole?.setTransport(currentTransport());
+  refreshSpatialView();
 }
 
 async function sendConsoleCommand(command) {
@@ -188,7 +217,7 @@ function clearMappingWarning() {
   toastManager.dismiss("telemetry-mapping-mismatch");
 }
 
-function pushSample(sample) {
+function pushSample(sample, origin = "simulator") {
   const previous = buffer.size ? buffer.at(buffer.size - 1) : null;
   const receivedAt = performance.now();
   const sampleInterval = previous ? sample.timestamp - previous.timestamp : 0;
@@ -215,6 +244,8 @@ function pushSample(sample) {
     selectedIndex = Math.max(0, selectedIndex - 1);
   }
   buffer.push(sample);
+  latestSampleOrigin = origin;
+  refreshSpatialView(sample);
   const voltageAlarm = evaluateRules(sample, safetyRules).length > 0;
   if (voltageAlarm && !voltageAlarmActive) message("Rule triggered: bus voltage above 3.50 V.");
   voltageAlarmActive = voltageAlarm;
@@ -246,6 +277,7 @@ function renderLatest() {
   if (!buffer.size) return;
   const index = selectedIndex === null ? buffer.size - 1 : Math.min(selectedIndex, buffer.size - 1);
   const frame = buffer.at(index);
+  refreshSpatialView(frame);
   const voltage = valueFor(frame, "busV");
   const temperature = valueFor(frame, "temp");
   const axisX = valueFor(frame, "axisX");
@@ -418,7 +450,7 @@ function acceptStreamText(text, byteLength = encoder.encode(text).byteLength, li
           clearMappingWarning();
         }
       }
-      pushSample(response.result);
+      pushSample(response.result, link ? "live" : "recorded");
     }
   }).catch((error) => {
     message(`Frame rejected: ${error.message}`);
@@ -700,6 +732,7 @@ $("#import-file").addEventListener("change", async (event) => {
     simulatorPaused = true;
     buffer.replace(response.result);
     selectedIndex = null;
+    latestSampleOrigin = "recorded";
     setSource("SESSION IMPORTED", false);
     renderLatest();
     $("#time-scrubber").value = String(Math.max(0, buffer.size - 1));
@@ -726,6 +759,7 @@ $("#spatial-toggle").addEventListener("click", async () => {
       button.textContent = "Enable spatial view";
       button.setAttribute("aria-pressed", "false");
     });
+    refreshSpatialView();
     button.textContent = "Disable spatial view";
     button.setAttribute("aria-pressed", "true");
   } catch (error) {
@@ -755,6 +789,7 @@ loadSession().then(async (frames) => {
       return;
     }
     buffer.replace(response.result);
+    latestSampleOrigin = "recorded";
     $("#buffer-count").textContent = `${buffer.size} / ${MAX_SAMPLES.toLocaleString()}`;
     renderLatest();
   }

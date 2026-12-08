@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { describeSpatialData } from "./core/spatial-status.js";
 
 export async function mountSpatialView(performanceMode, onDispose = () => {}) {
   const overlay = document.createElement("div");
@@ -16,10 +17,36 @@ export async function mountSpatialView(performanceMode, onDispose = () => {}) {
   close.type = "button";
   close.setAttribute("aria-label", "Close spatial view");
   close.textContent = "×";
+  const statusBar = document.createElement("div");
+  statusBar.className = "spatial-status";
+  statusBar.setAttribute("aria-live", "polite");
+  const sourceBadge = document.createElement("span");
+  sourceBadge.className = "spatial-badge spatial-source";
+  const dataBadge = document.createElement("span");
+  dataBadge.className = "spatial-badge spatial-data";
+  statusBar.append(sourceBadge, dataBadge);
+  const readouts = document.createElement("div");
+  readouts.className = "spatial-readouts";
+  const axisValues = new Map();
+  for (const axis of ["ax", "ay", "az"]) {
+    const item = document.createElement("div");
+    item.className = "spatial-readout";
+    const label = document.createElement("span");
+    label.textContent = `${axis.toUpperCase()} · RAW`;
+    const value = document.createElement("strong");
+    value.textContent = "UNAVAILABLE";
+    item.append(label, value);
+    readouts.append(item);
+    axisValues.set(axis, value);
+  }
+  const note = document.createElement("p");
+  note.className = "spatial-note";
+  note.textContent = "Raw axes drive a bounded visual offset only; this is not calibrated orientation or physical position.";
   const canvas = document.createElement("canvas");
   canvas.className = "spatial-canvas";
+  canvas.setAttribute("aria-label", "3D node field, moved only by complete live or recorded axis data");
   header.append(title, close);
-  panel.append(header, canvas);
+  panel.append(header, statusBar, readouts, note, canvas);
   overlay.append(panel);
   document.body.append(overlay);
 
@@ -45,6 +72,13 @@ export async function mountSpatialView(performanceMode, onDispose = () => {}) {
   const ring = new THREE.Mesh(ringGeometry, ringMaterial);
   ring.rotation.x = Math.PI / 2.5;
   scene.add(ring);
+  const targetOffset = new THREE.Vector3();
+  let currentDataLabel = "";
+  let currentSourceLabel = "";
+  let currentOrigin = "";
+  let currentFrameTimestamp = null;
+  let currentAxisAvailability = "";
+  let lastReadoutAt = 0;
 
   let renderer;
   try {
@@ -74,11 +108,10 @@ export async function mountSpatialView(performanceMode, onDispose = () => {}) {
     if (disposed) return;
     frame = requestAnimationFrame(animate);
     if (performanceMode && time - lastFrame < 100) return;
+    const delta = lastFrame ? Math.min((time - lastFrame) / 1000, 0.1) : 0;
     lastFrame = time;
-    if (!reduced) {
-      nodes.rotation.y += performanceMode ? 0.0015 : 0.003;
-      ring.rotation.z -= performanceMode ? 0.0007 : 0.0012;
-    }
+    if (reduced) nodes.position.copy(targetOffset);
+    else nodes.position.lerp(targetOffset, 1 - Math.exp(-8 * delta));
     renderer.render(scene, camera);
   };
   const onClose = () => dispose();
@@ -112,6 +145,48 @@ export async function mountSpatialView(performanceMode, onDispose = () => {}) {
   }
   return {
     dispose,
+    update({ sample, source, origin, historical }) {
+      const contextChanged = source !== currentSourceLabel || origin !== currentOrigin;
+      const historicalFrameChanged = historical && sample?.timestamp !== currentFrameTimestamp;
+      if (source !== currentSourceLabel) {
+        currentSourceLabel = source;
+        sourceBadge.textContent = source;
+        sourceBadge.dataset.state = source.startsWith("LIVE STREAM") ? "live" : "neutral";
+      }
+      currentOrigin = origin;
+
+      const state = describeSpatialData(sample?.values, origin);
+      if (state.label !== currentDataLabel) {
+        currentDataLabel = state.label;
+        dataBadge.textContent = state.label;
+        dataBadge.dataset.state = state.state;
+      }
+
+      const now = performance.now();
+      const axisAvailability = ["ax", "ay", "az"].map((axis) => Number.isFinite(state.axes[axis])).join(",");
+      const availabilityChanged = axisAvailability !== currentAxisAvailability;
+      if (contextChanged || historicalFrameChanged || availabilityChanged || now - lastReadoutAt >= 100 || lastReadoutAt === 0) {
+        lastReadoutAt = now;
+        currentFrameTimestamp = sample?.timestamp ?? null;
+        currentAxisAvailability = axisAvailability;
+        for (const [axis, element] of axisValues) {
+          const value = state.axes[axis];
+          element.textContent = Number.isFinite(value) ? value.toFixed(3) : "UNAVAILABLE";
+          element.dataset.available = String(Number.isFinite(value));
+        }
+      }
+
+      if (state.drivesField) {
+        const scale = 0.65 / 2;
+        targetOffset.set(
+          Math.max(-2, Math.min(2, state.axes.ax)) * scale,
+          Math.max(-2, Math.min(2, state.axes.ay)) * scale,
+          Math.max(-2, Math.min(2, state.axes.az)) * scale
+        );
+      } else {
+        targetOffset.set(0, 0, 0);
+      }
+    },
     setPerformanceMode(value) {
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, value ? 1 : 2));
       resize();
