@@ -10,6 +10,8 @@ const buffer = new TelemetryBuffer();
 const parser = createParserClient();
 const canvas = $("#scope");
 const context = canvas.getContext("2d", { alpha: false });
+const sourceStatus = $("#source-status");
+const statusDot = $("#status-dot");
 const notice = $("#notice");
 const samples = () => buffer.toArray();
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -55,8 +57,8 @@ function currentTransport() {
 }
 
 function setSource(name, connected) {
-  status.textContent = name;
-  $("#status-dot").classList.toggle("offline", !connected);
+  if (sourceStatus) sourceStatus.textContent = name;
+  if (statusDot) statusDot.classList.toggle("offline", !connected);
   commandConsole?.setTransport(currentTransport());
 }
 
