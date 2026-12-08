@@ -4,6 +4,8 @@ import { createParserClient } from "./core/worker-client.js";
 import { loadSession, saveSession } from "./core/storage.js";
 import { evaluateRules } from "./core/rules.js";
 import { validateWebSocketUrl } from "./core/websocket-url.js";
+import { missingChartChannels } from "./core/telemetry-mapping.js";
+import { createToastManager } from "./toasts.js";
 
 const $ = (selector) => document.querySelector(selector);
 const buffer = new TelemetryBuffer();
@@ -13,10 +15,16 @@ const context = canvas.getContext("2d", { alpha: false });
 const sourceStatus = $("#source-status");
 const statusDot = $("#status-dot");
 const notice = $("#notice");
+const mappingStatus = $("#mapping-status");
+const consoleToggle = $("#console-toggle");
+const autoOpenButton = $("#console-auto-open");
+const toastManager = createToastManager();
 const samples = () => buffer.toArray();
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const hardwareCores = navigator.hardwareConcurrency || 2;
+const AUTO_OPEN_KEY = "wire.io.console.auto-open-rx.v1";
 let performanceMode = reducedMotion || hardwareCores <= 4;
+let autoOpenOnRx = true;
 let simulatorPaused = false;
 let selectedIndex = null;
 let socket = null;
@@ -26,6 +34,9 @@ let serialLoop = null;
 let serialWriteQueue = Promise.resolve();
 let spatialView = null;
 let commandConsole = null;
+let consoleMounting = null;
+let consoleDismissed = false;
+let mappingWarning = "";
 let simFrame = 0;
 let chartFrame = 0;
 let lastSampleAt = 0;
@@ -45,6 +56,15 @@ $("#core-count").textContent = String(hardwareCores);
 $("#performance-toggle").setAttribute("aria-pressed", String(performanceMode));
 document.body.classList.toggle("performance-mode", performanceMode);
 $("#performance-toggle").textContent = `PERFORMANCE: ${performanceMode ? "ULTRA-LITE" : "NORMAL"}`;
+
+try {
+  const savedAutoOpen = localStorage.getItem(AUTO_OPEN_KEY);
+  if (savedAutoOpen !== null) autoOpenOnRx = savedAutoOpen === "true";
+} catch {
+  autoOpenOnRx = true;
+}
+autoOpenButton.setAttribute("aria-pressed", String(autoOpenOnRx));
+autoOpenButton.textContent = `Auto-open console on RX · ${autoOpenOnRx ? "ON" : "OFF"}`;
 
 function message(text) {
   notice.textContent = text;
@@ -76,17 +96,96 @@ async function sendConsoleCommand(command) {
     });
     serialWriteQueue = write.catch(() => {});
     await write;
+    toastManager.activity("TX", "WebSerial");
     return { sent: true, transport: "WebSerial" };
   }
   if (socket?.readyState === WebSocket.OPEN) {
     if (command.textPayload !== null) socket.send(command.textPayload);
     else socket.send(command.bytes);
+    toastManager.activity("TX", "WebSocket");
     return { sent: true, transport: "WebSocket" };
   }
   return {
     sent: false,
     message: "No writable link is active. Connect WebSerial or WebSocket; simulator mode does not transmit."
   };
+}
+
+async function ensureConsole() {
+  if (commandConsole) return commandConsole;
+  if (!consoleMounting) {
+    consoleMounting = import("./console.js").then(({ mountConsole }) => {
+      commandConsole = mountConsole({
+        onSend: sendConsoleCommand,
+        onClose: () => {
+          consoleDismissed = true;
+          consoleToggle.setAttribute("aria-expanded", "false");
+        }
+      });
+      commandConsole.setTransport(currentTransport());
+      return commandConsole;
+    }).catch((error) => {
+      message(`Command console unavailable: ${error.message}`);
+      toastManager.notify({
+        key: "console-load-error",
+        type: "error",
+        title: "Console unavailable",
+        message: "The TX/RX console could not be loaded."
+      });
+      return null;
+    }).finally(() => {
+      consoleMounting = null;
+    });
+  }
+  return consoleMounting;
+}
+
+function maybeAutoOpenConsole(instance) {
+  if (!autoOpenOnRx || consoleDismissed || instance.isPaused() || instance.isVisible()) return;
+  instance.show({ focus: false });
+  consoleToggle.setAttribute("aria-expanded", "true");
+}
+
+function recordRx(text, bytes, lines, link, format = "TEXT") {
+  toastManager.activity("RX", link);
+  if (commandConsole) {
+    commandConsole.logRx(text, bytes, lines, link, format);
+    maybeAutoOpenConsole(commandConsole);
+    return;
+  }
+  void ensureConsole().then((instance) => {
+    if (!instance) return;
+    instance.logRx(text, bytes, lines, link, format);
+    maybeAutoOpenConsole(instance);
+  });
+}
+
+function isActiveLink(link) {
+  return (link === "WebSocket" && socket?.readyState === WebSocket.OPEN)
+    || (link === "WebSerial" && Boolean(serialPort?.readable));
+}
+
+function setMappingWarning(text) {
+  if (mappingWarning === text) return;
+  mappingWarning = text;
+  mappingStatus.hidden = false;
+  mappingStatus.textContent = text;
+  toastManager.notify({
+    key: "telemetry-mapping-mismatch",
+    type: "warning",
+    title: "CHART MAPPING WARNING",
+    message: text,
+    persistent: true,
+    pulse: !reducedMotion
+  });
+}
+
+function clearMappingWarning() {
+  if (!mappingWarning) return;
+  mappingWarning = "";
+  mappingStatus.hidden = true;
+  mappingStatus.textContent = "";
+  toastManager.dismiss("telemetry-mapping-mismatch");
 }
 
 function pushSample(sample) {
@@ -113,7 +212,8 @@ function pushSample(sample) {
 }
 
 function valueFor(sample, key) {
-  return sample?.values?.[key] ?? 0;
+  const value = sample?.values?.[key];
+  return Number.isFinite(value) ? value : null;
 }
 
 function format(value, digits = 2) {
@@ -126,20 +226,33 @@ function renderLatest() {
   const frame = buffer.at(index);
   const voltage = valueFor(frame, "busV");
   const temperature = valueFor(frame, "temp");
-  const axis = valueFor(frame, "axisZ");
+  const axisX = valueFor(frame, "axisX");
+  const axisY = valueFor(frame, "axisY");
+  const axisZ = valueFor(frame, "axisZ");
   $("#voltage-value").textContent = format(voltage);
   $("#temperature-value").textContent = format(temperature, 1);
-  $("#axis-value").textContent = format(axis, 3);
-  $("#voltage-bar").style.width = `${Math.max(0, Math.min(100, voltage / 5 * 100))}%`;
-  $("#temperature-bar").style.width = `${Math.max(0, Math.min(100, temperature / 80 * 100))}%`;
-  $("#axis-bar").style.width = `${Math.max(0, Math.min(100, (axis + 2) / 4 * 100))}%`;
+  $("#axis-x-value").textContent = format(axisX, 3);
+  $("#axis-y-value").textContent = format(axisY, 3);
+  $("#axis-z-value").textContent = format(axisZ, 3);
+  $("#voltage-bar").style.width = `${Math.max(0, Math.min(100, (voltage ?? 0) / 15 * 100))}%`;
+  $("#temperature-bar").style.width = `${Math.max(0, Math.min(100, (temperature ?? 0) / 80 * 100))}%`;
+  $("#axis-x-bar").style.width = `${Math.max(0, Math.min(100, ((axisX ?? -2) + 2) / 4 * 100))}%`;
+  $("#axis-y-bar").style.width = `${Math.max(0, Math.min(100, ((axisY ?? -2) + 2) / 4 * 100))}%`;
+  $("#axis-z-bar").style.width = `${Math.max(0, Math.min(100, ((axisZ ?? -2) + 2) / 4 * 100))}%`;
   $("#time-readout").textContent = selectedIndex === null ? "LIVE" : new Date(frame.timestamp).toLocaleTimeString();
   $("#packet-count").textContent = `${buffer.size} FRAMES`;
   const rows = $("#packet-rows");
   const recent = Array.from({ length: Math.min(5, buffer.size) }, (_, index) => buffer.at(buffer.size - index - 1));
   rows.replaceChildren(...recent.map((item) => {
     const row = document.createElement("tr");
-    const values = [new Date(item.timestamp).toLocaleTimeString(), format(valueFor(item, "busV")), format(valueFor(item, "temp"), 1), format(valueFor(item, "axisZ"), 3)];
+    const values = [
+      new Date(item.timestamp).toLocaleTimeString(),
+      format(valueFor(item, "busV")),
+      format(valueFor(item, "temp"), 1),
+      format(valueFor(item, "axisX"), 3),
+      format(valueFor(item, "axisY"), 3),
+      format(valueFor(item, "axisZ"), 3)
+    ];
     for (const value of values) {
       const cell = document.createElement("td");
       cell.textContent = value;
@@ -176,20 +289,28 @@ function drawChart(now) {
   const visibleStart = Math.max(0, end - 600);
   const visible = Array.from({ length: end - visibleStart }, (_, index) => buffer.at(visibleStart + index));
   const channels = [
-    { key: "busV", color: "#53f5c7", min: 2.7, max: 3.6 },
+    { key: "busV", color: "#53f5c7", min: 0, max: 15 },
     { key: "temp", color: "#ffbf68", min: 10, max: 55 },
-    { key: "axisZ", color: "#66b9ff", min: -2, max: 2 }
+    { key: "axisX", color: "#66b9ff", min: -2, max: 2 },
+    { key: "axisY", color: "#ff718d", min: -2, max: 2 },
+    { key: "axisZ", color: "#b697ff", min: -2, max: 2 }
   ];
   for (const channel of channels) {
     context.beginPath();
     context.strokeStyle = channel.color;
     context.lineWidth = 1.5;
+    let hasPrevious = false;
     visible.forEach((frame, index) => {
-      const x = visible.length < 2 ? width : (index / (visible.length - 1)) * width;
       const value = valueFor(frame, channel.key);
+      if (value === null) {
+        hasPrevious = false;
+        return;
+      }
+      const x = visible.length < 2 ? width : (index / (visible.length - 1)) * width;
       const y = height - Math.max(0, Math.min(1, (value - channel.min) / (channel.max - channel.min))) * (height - 10) - 5;
-      if (index === 0) context.moveTo(x, y);
+      if (!hasPrevious) context.moveTo(x, y);
       else context.lineTo(x, y);
+      hasPrevious = true;
     });
     context.stroke();
   }
@@ -221,10 +342,13 @@ function simulate(time) {
 function acceptStreamText(text, byteLength = encoder.encode(text).byteLength, link = "", shouldLog = true) {
   if (shouldLog) {
     const lines = Math.max(1, text.split(/\r\n|\r|\n/).length);
-    commandConsole?.logRx(text, byteLength, lines, link);
+    const trimmed = text.trimStart();
+    const format = trimmed.startsWith("{") || trimmed.startsWith("[") ? "JSON" : "TEXT";
+    recordRx(text, byteLength, lines, link, format);
   }
   if (text.length > MAX_LINE_CHARS) {
     message("Frame rejected: line exceeds the 4 KB limit.");
+    if (isActiveLink(link)) setMappingWarning("Incoming frame exceeds the 4 KB limit and cannot be plotted.");
     return;
   }
   const now = Date.now();
@@ -241,11 +365,23 @@ function acceptStreamText(text, byteLength = encoder.encode(text).byteLength, li
   parser.parseLine(text).then((response) => {
     if (response.error) {
       message(`Frame rejected: ${response.error}`);
+      if (isActiveLink(link)) setMappingWarning(`Incoming frame is not supported telemetry: ${response.error}`);
       return;
     }
-    if (response.result) pushSample(response.result);
+    if (response.result) {
+      if (isActiveLink(link)) {
+        const missing = missingChartChannels(response.result.values);
+        if (missing.length) {
+          setMappingWarning(`Frame parsed, but chart channels are missing numeric fields: ${missing.join(", ")}.`);
+        } else {
+          clearMappingWarning();
+        }
+      }
+      pushSample(response.result);
+    }
   }).catch((error) => {
     message(`Frame rejected: ${error.message}`);
+    if (isActiveLink(link)) setMappingWarning("Incoming frame could not be parsed as supported telemetry.");
   }).finally(() => { pendingLines = Math.max(0, pendingLines - 1); });
 }
 
@@ -257,6 +393,7 @@ function stopSocket() {
 }
 
 async function disconnectSerial() {
+  const wasConnected = Boolean(serialPort);
   if (serialReader) {
     await serialReader.cancel().catch(() => {});
     serialReader.releaseLock();
@@ -269,6 +406,14 @@ async function disconnectSerial() {
   if (serialPort) {
     await serialPort.close().catch((error) => message(`Serial close failed: ${error.message}`));
     serialPort = null;
+  }
+  if (wasConnected) {
+    toastManager.notify({
+      key: "serial-disconnected",
+      type: "info",
+      title: "WebSerial disconnected",
+      message: "The serial link is closed."
+    });
   }
 }
 
@@ -285,6 +430,12 @@ async function startSerial() {
     const reader = serialPort.readable.getReader();
     serialReader = reader;
     setSource("WEBSERIAL CONNECTED", true);
+    toastManager.notify({
+      key: "serial-connected",
+      type: "success",
+      title: "WebSerial connected",
+      message: "Local serial telemetry is active."
+    });
     $("#simulator-toggle").textContent = "Resume simulator";
     simulatorPaused = true;
     serialLoop = (async () => {
@@ -313,11 +464,23 @@ async function startSerial() {
           serialReader = null;
           serialLoop = null;
           setSource("SIMULATOR PAUSED", false);
+          toastManager.notify({
+            key: "serial-disconnected",
+            type: "warning",
+            title: "WebSerial disconnected",
+            message: "The serial stream ended unexpectedly."
+          });
         }
       }
     })();
   } catch (error) {
     message(`Could not connect serial device: ${error.message}`);
+    toastManager.notify({
+      key: "serial-connect-error",
+      type: "error",
+      title: "WebSerial connection failed",
+      message: error.message
+    });
     await disconnectSerial();
   }
 }
@@ -328,6 +491,12 @@ function connectSocket(endpoint) {
     url = validateWebSocketUrl(endpoint);
   } catch (error) {
     message(error.message || "Invalid WebSocket endpoint.");
+    toastManager.notify({
+      key: "websocket-connect-error",
+      type: "error",
+      title: "WebSocket endpoint rejected",
+      message: error.message || "Use a permitted ws:// or wss:// endpoint."
+    });
     return;
   }
   stopSocket();
@@ -343,6 +512,12 @@ function connectSocket(endpoint) {
       if (socket === connection && connection.readyState === WebSocket.OPEN) {
         setSource("WEBSOCKET CONNECTED", true);
         message("WebSocket connected. Stream stays in this browser.");
+        toastManager.notify({
+          key: "websocket-connected",
+          type: "success",
+          title: "WebSocket connected",
+          message: "The local telemetry link is open."
+        });
       }
     });
     connection.addEventListener("message", (event) => {
@@ -351,43 +526,68 @@ function connectSocket(endpoint) {
       else if (event.data instanceof ArrayBuffer && event.data.byteLength <= MAX_LINE_CHARS) {
         const bytes = new Uint8Array(event.data);
         const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0").toUpperCase()).join(" ");
-        commandConsole?.logRx(`[HEX] ${hex}`, bytes.length, 1, "WebSocket");
+        recordRx(`[HEX] ${hex}`, bytes.length, 1, "WebSocket", "HEX");
         acceptStreamText(decoder.decode(event.data), bytes.length, "WebSocket", false);
       } else {
         message("Unsupported or oversized WebSocket frame dropped.");
+        setMappingWarning("WebSocket frame is unsupported or exceeds the 4 KB limit.");
       }
     });
     connection.addEventListener("error", () => {
-      if (socket === connection) message("WebSocket error. Check the endpoint and local network permissions.");
+      if (socket === connection) {
+        message("WebSocket error. Check the endpoint and local network permissions.");
+        toastManager.notify({
+          key: "websocket-error",
+          type: "error",
+          title: "WebSocket error",
+          message: "Check the endpoint and local network permissions."
+        });
+      }
     });
     connection.addEventListener("close", () => {
       if (socket !== connection) return;
       socket = null;
       setSource("WEBSOCKET DISCONNECTED", false);
+      toastManager.notify({
+        key: "websocket-disconnected",
+        type: "info",
+        title: "WebSocket disconnected",
+        message: "The WebSocket link is closed."
+      });
     });
   } catch {
     message("Could not create WebSocket connection.");
     setSource("SIMULATOR PAUSED", false);
+    toastManager.notify({
+      key: "websocket-create-error",
+      type: "error",
+      title: "WebSocket unavailable",
+      message: "The browser could not create a WebSocket connection."
+    });
   }
 }
 
-$("#console-toggle").addEventListener("click", async (event) => {
-  const toggleButton = event.currentTarget;
-  if (!commandConsole) {
-    try {
-      const { mountConsole } = await import("./console.js");
-      commandConsole = mountConsole({
-        onSend: sendConsoleCommand,
-        onClose: () => toggleButton.setAttribute("aria-expanded", "false")
-      });
-      commandConsole.setTransport(currentTransport());
-    } catch (error) {
-      message(`Command console unavailable: ${error.message}`);
-      return;
-    }
+consoleToggle.addEventListener("click", async () => {
+  const instance = await ensureConsole();
+  if (!instance) return;
+  if (instance.isVisible()) {
+    instance.hide();
+  } else {
+    consoleDismissed = false;
+    instance.show();
+    consoleToggle.setAttribute("aria-expanded", "true");
   }
-  commandConsole.toggle();
-  toggleButton.setAttribute("aria-expanded", String(!document.querySelector(".wire-console").hidden));
+});
+autoOpenButton.addEventListener("click", () => {
+  autoOpenOnRx = !autoOpenOnRx;
+  autoOpenButton.setAttribute("aria-pressed", String(autoOpenOnRx));
+  autoOpenButton.textContent = `Auto-open console on RX · ${autoOpenOnRx ? "ON" : "OFF"}`;
+  if (autoOpenOnRx) consoleDismissed = false;
+  try {
+    localStorage.setItem(AUTO_OPEN_KEY, String(autoOpenOnRx));
+  } catch {
+    message("Auto-open preference changed for this session but could not be saved.");
+  }
 });
 
 $("#simulator-toggle").addEventListener("click", async () => {

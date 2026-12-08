@@ -5,6 +5,7 @@ import { evaluateRules } from "../src/core/rules.js";
 import { validateWebSocketUrl } from "../src/core/websocket-url.js";
 import { encodeCommand, MAX_COMMAND_BYTES } from "../src/core/command-codec.js";
 import { ConsoleLogBuffer, MAX_CONSOLE_ENTRIES } from "../src/core/console-log.js";
+import { CHART_CHANNELS, missingChartChannels } from "../src/core/telemetry-mapping.js";
 
 describe("telemetry parser", () => {
   it("parses JSON and key-value frames into finite numeric values", () => {
@@ -13,6 +14,27 @@ describe("telemetry parser", () => {
       values: { busV: 3.3 }
     });
     expect(parseTelemetryLine("temp=24.5,axisZ=-0.2").values).toEqual({ temp: 24.5, axisZ: -0.2 });
+  });
+
+  it("normalizes ISO timestamps and common voltage, temperature, and IMU channel names", () => {
+    const frame = parseTelemetryLine('{"type":"telemetry","timestamp":"2026-12-08T13:48:27.802Z","voltage":11.984,"temperature":24.3,"ax":0.725,"ay":-0.283,"az":1.079}');
+    expect(frame.timestamp).toBe(Date.parse("2026-12-08T13:48:27.802Z"));
+    expect(frame.values).toMatchObject({
+      voltage: 11.984,
+      busV: 11.984,
+      temperature: 24.3,
+      temp: 24.3,
+      ax: 0.725,
+      axisX: 0.725,
+      ay: -0.283,
+      axisY: -0.283,
+      az: 1.079,
+      axisZ: 1.079
+    });
+    expect(() => parseTelemetryLine('{"timestamp":"not-a-time","voltage":3.3}')).toThrow("timestamp");
+    expect(missingChartChannels(frame.values)).toEqual([]);
+    expect(missingChartChannels({ busV: 3.3, temp: 24 })).toEqual(["axisX", "axisY", "axisZ"]);
+    expect(CHART_CHANNELS).toContain("axisZ");
   });
 
   it("handles quoted CSV cells and rejects malformed rows", () => {
@@ -128,7 +150,8 @@ describe("telemetry rules", () => {
     it("keeps bounded chronological entries and filters tags and payload safely", () => {
       const log = new ConsoleLogBuffer(3);
       log.append({ direction: "RX", text: "boot ready", bytes: 10, transport: "WebSerial" });
-      log.append({ direction: "TX", text: "PING", bytes: 4, transport: "WebSocket" });
+      log.append({ direction: "TX", text: "PING", bytes: 4, transport: "WebSocket", format: "ASCII" });
+      expect(log.snapshot("ascii").map((entry) => entry.format)).toEqual(["ASCII"]);
       log.append({ direction: "RX", text: "status ok", bytes: 9 });
       log.append({ direction: "RX", text: "<img onerror=alert(1)>", bytes: 22 });
       expect(log.size).toBe(3);

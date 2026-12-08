@@ -18,12 +18,13 @@ export class ConsoleLogBuffer {
     return this.#size;
   }
 
-  append({ direction, text, bytes = 0, lines = 1, transport = "" }) {
+  append({ direction, text, bytes = 0, lines = 1, transport = "", format = "TEXT" }) {
     if (!["RX", "TX"].includes(direction)) throw new Error("Log direction must be RX or TX.");
     const entry = {
       id: ++this.#nextId,
       direction,
       text: String(text).slice(0, 4_096),
+      format: String(format).slice(0, 12),
       bytes: Math.max(0, Math.trunc(bytes)),
       lines: Math.max(1, Math.trunc(lines)),
       transport: String(transport).slice(0, 48),
@@ -42,13 +43,13 @@ export class ConsoleLogBuffer {
   }
 
   snapshot(filter = "") {
-    const query = filter.trim().toLocaleLowerCase();
+    const query = filter.trim().toLowerCase();
     const oldest = (this.#next - this.#size + this.capacity) % this.capacity;
     const entries = Array.from({ length: this.#size }, (_, index) => this.#entries[(oldest + index) % this.capacity]);
     if (!query) return entries;
     return entries.filter((entry) =>
-      `${entry.direction} ${entry.text} ${entry.transport} ${entry.bytes} ${entry.lines}`
-        .toLocaleLowerCase()
+      `${entry.direction} ${entry.format} ${entry.text} ${entry.transport} ${entry.bytes} ${entry.lines}`
+        .toLowerCase()
         .includes(query)
     );
   }

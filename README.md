@@ -21,11 +21,13 @@ The production build is written to `dist/`. Deploy that directory to a static ho
 - The virtual source starts automatically and samples at approximately 60 Hz. The chart redraw is capped at 30 Hz (10 Hz in performance mode).
 - WebSerial requires a supported Chromium browser and a secure context (HTTPS or localhost). Serial input accepts one JSON or `key=value` frame per line.
 - WebSocket input accepts `wss://` endpoints for remote/LAN hosts; plaintext `ws://` is restricted to loopback. Connection settings are not persisted or included in exports.
+- Live telemetry accepts JSON frames with numeric fields such as `voltage`, `temperature`, `ax`, `ay`, and `az`; ISO `timestamp` strings are converted to epoch milliseconds. These fields feed the voltage, temperature, and X/Y/Z channel cards and oscilloscope traces. Existing `busV`, `temp`, and `axisZ` fields remain supported.
 - Import accepts `.wire.json`/JSON (`{ "frames": [...] }`), CSV with a header row, or NDJSON. Imports are capped at 10 MB and 10,000 frames.
 - The ring buffer holds up to 10,000 samples. The latest local session is persisted in IndexedDB when available.
 - Export writes a `.wire.json` file after confirmation. The copied embed configuration contains only a fixed simulator/scope selection; neither helper includes endpoint credentials.
 - The optional spatial topology is loaded on demand, so Three.js is excluded from the initial JavaScript bundle.
 - The TX/RX console is lazy-loaded from the top bar. It sends UTF-8 text or raw HEX/decimal bytes over an open WebSerial/WebSocket transport, keeps a bounded 500-entry local log, and stores custom macros only in localStorage after confirmation. Command history is memory-only for the current page session.
+- Connection and grouped TX/RX activity notifications surface link changes without flooding the screen. The console can auto-open on RX (configurable in the source controls); manual close and paused-view choices are respected. Linked telemetry with invalid structure or missing chart channels raises a persistent mapping warning that clears when a complete mapped frame arrives.
 
 ## Security and hosting notes
 

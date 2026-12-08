@@ -75,6 +75,7 @@
             <label for="socket-url">WebSocket endpoint</label>
             <div class="socket-row"><input id="socket-url" type="url" inputmode="url" placeholder="ws://localhost:8080" autocomplete="off"><button type="submit" aria-label="Connect WebSocket">↗</button></div>
           </form>
+          <button id="console-auto-open" class="control-button secondary" type="button" aria-pressed="true">Auto-open console on RX · ON</button>
           <div class="section-label section-spaced">SESSION / TIME TRAVEL</div>
           <div class="session-stats"><span>BUFFERED</span><strong id="buffer-count">0 / 10,000</strong></div>
           <label class="scrub-label" for="time-scrubber"><span>TIME SCRUBBER</span><span id="time-readout">LIVE</span></label>
@@ -98,17 +99,19 @@
           <div class="metric-grid" aria-live="polite">
             <article class="metric-card"><div class="metric-top"><span>BUS VOLTAGE</span><span class="metric-unit">V</span></div><strong id="voltage-value">—</strong><div class="metric-bar"><i id="voltage-bar"></i></div></article>
             <article class="metric-card"><div class="metric-top"><span>BOARD TEMP</span><span class="metric-unit">°C</span></div><strong id="temperature-value">—</strong><div class="metric-bar warm"><i id="temperature-bar"></i></div></article>
-            <article class="metric-card"><div class="metric-top"><span>IMU / AXIS Z</span><span class="metric-unit">g</span></div><strong id="axis-value">—</strong><div class="metric-bar blue"><i id="axis-bar"></i></div></article>
+            <article class="metric-card"><div class="metric-top"><span>IMU / AXIS X</span><span class="metric-unit">g</span></div><strong id="axis-x-value">—</strong><div class="metric-bar blue"><i id="axis-x-bar"></i></div></article>
+            <article class="metric-card"><div class="metric-top"><span>IMU / AXIS Y</span><span class="metric-unit">g</span></div><strong id="axis-y-value">—</strong><div class="metric-bar rose"><i id="axis-y-bar"></i></div></article>
+            <article class="metric-card"><div class="metric-top"><span>IMU / AXIS Z</span><span class="metric-unit">g</span></div><strong id="axis-z-value">—</strong><div class="metric-bar violet"><i id="axis-z-bar"></i></div></article>
           </div>
           <div class="chart-panel">
-            <div class="panel-heading"><div><span class="eyebrow">OSCILLOSCOPE / 01</span><h2>Multi-channel trace</h2></div><div class="chart-legend"><span><i class="legend-a"></i>Voltage</span><span><i class="legend-b"></i>Temperature</span><span><i class="legend-c"></i>IMU Z</span></div></div>
-            <canvas id="scope" aria-label="Live telemetry chart showing voltage, temperature, and IMU readings"></canvas>
+            <div class="panel-heading"><div><span class="eyebrow">OSCILLOSCOPE / 01</span><h2>Multi-channel trace</h2></div><div class="chart-legend"><span><i class="legend-a"></i>Voltage</span><span><i class="legend-b"></i>Temperature</span><span><i class="legend-c"></i>IMU X</span><span><i class="legend-d"></i>IMU Y</span><span><i class="legend-e"></i>IMU Z</span></div></div>
+            <canvas id="scope" aria-label="Live telemetry chart showing voltage, temperature, and IMU X, Y, and Z readings"></canvas>
             <div class="chart-axis"><span>−10 s</span><span>−5 s</span><span id="chart-latest">NOW</span></div>
           </div>
           <div class="bottom-grid">
             <section class="packet-panel" aria-label="Recent telemetry packets">
               <div class="panel-heading compact"><div><span class="eyebrow">PACKET INSPECTOR</span><h2>Recent frames</h2></div><span class="packet-count" id="packet-count">0 FRAMES</span></div>
-              <div class="packet-table-wrap"><table><thead><tr><th>TIME</th><th>VOLTAGE</th><th>TEMP</th><th>AXIS Z</th></tr></thead><tbody id="packet-rows"></tbody></table></div>
+              <div class="packet-table-wrap"><table><thead><tr><th>TIME</th><th>VOLTAGE</th><th>TEMP</th><th>AXIS X</th><th>AXIS Y</th><th>AXIS Z</th></tr></thead><tbody id="packet-rows"></tbody></table></div>
             </section>
             <aside class="system-panel" aria-label="System information">
               <span class="eyebrow">SYSTEM / HEALTH</span><h2>Runtime status</h2>
@@ -116,6 +119,7 @@
               <div class="health-row"><span>DEVICE CORES</span><strong id="core-count">—</strong></div>
               <div class="health-row"><span>HISTORY WINDOW</span><strong>10,000 samples</strong></div>
               <div class="health-row"><span>PERSISTENCE</span><strong id="storage-status">IndexedDB</strong></div>
+              <p id="mapping-status" class="mapping-warning" role="status" aria-live="assertive" hidden></p>
               <p id="notice" role="status" aria-live="polite">Virtual hardware online · Local-first mode enabled.</p>
             </aside>
           </div>

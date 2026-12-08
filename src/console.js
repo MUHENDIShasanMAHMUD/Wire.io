@@ -98,6 +98,8 @@ export function mountConsole({ onSend, onClose = () => {} }) {
   sendButton.type = "submit";
   controls.append(makeLabel("FORMAT", formatSelect), makeLabel("LINE ENDING", endingSelect), sendButton);
   const sendStatus = element("p", "console-status", "Commands are session-only. Offline mode will not transmit.");
+  sendStatus.setAttribute("role", "status");
+  sendStatus.setAttribute("aria-live", "polite");
   compose.append(commandInput, controls, sendStatus);
 
   const macrosSection = element("section", "console-macros");
@@ -126,11 +128,12 @@ export function mountConsole({ onSend, onClose = () => {} }) {
   function makeEntry(entry) {
     const row = element("li", `console-entry console-${entry.direction.toLowerCase()}`);
     const badge = element("span", "console-direction", entry.direction);
+    const format = element("span", "console-format", entry.format);
     const time = element("time", "console-time", new Date(entry.timestamp).toLocaleTimeString());
     time.dateTime = new Date(entry.timestamp).toISOString();
     const payload = element("code", "console-payload", entry.text);
     const meta = element("span", "console-meta", `${entry.bytes} B · ${entry.lines} line${entry.lines === 1 ? "" : "s"}${entry.transport ? ` · ${entry.transport}` : ""}`);
-    row.append(badge, time, payload, meta);
+    row.append(badge, format, time, payload, meta);
     return row;
   }
 
@@ -138,6 +141,7 @@ export function mountConsole({ onSend, onClose = () => {} }) {
     cancelAnimationFrame(renderFrame);
     renderFrame = 0;
     renderedThroughId = 0;
+    const previousScrollTop = output.scrollTop;
     const entries = log.snapshot(filter.value);
     const fragment = document.createDocumentFragment();
     if (!entries.length) fragment.append(element("li", "console-empty", filter.value ? "No messages match this filter." : "No messages yet · incoming stream frames appear here."));
@@ -145,6 +149,7 @@ export function mountConsole({ onSend, onClose = () => {} }) {
     output.replaceChildren(fragment);
     renderedThroughId = entries.at(-1)?.id ?? 0;
     if (autoScroll) output.scrollTop = output.scrollHeight;
+    else output.scrollTop = previousScrollTop;
   }
 
   function scheduleRender() {
@@ -171,8 +176,8 @@ export function mountConsole({ onSend, onClose = () => {} }) {
     });
   }
 
-  function append(direction, text, bytes, lines, link) {
-    const entry = log.append({ direction, text, bytes, lines, transport: link });
+  function append(direction, text, bytes, lines, link, format) {
+    const entry = log.append({ direction, text, bytes, lines, transport: link, format });
     scheduleRender();
     return entry;
   }
@@ -205,6 +210,13 @@ export function mountConsole({ onSend, onClose = () => {} }) {
     autoButton.textContent = `Auto-scroll: ${autoScroll ? "ON" : "OFF"}`;
     if (autoScroll) output.scrollTop = output.scrollHeight;
   });
+  output.addEventListener("scroll", () => {
+    const atBottom = output.scrollHeight - output.scrollTop - output.clientHeight <= 16;
+    if (autoScroll !== atBottom) {
+      autoScroll = atBottom;
+      autoButton.textContent = `Auto-scroll: ${autoScroll ? "ON" : "OFF"}`;
+    }
+  }, { passive: true });
   pauseButton.addEventListener("click", () => {
     paused = !paused;
     pauseButton.textContent = paused ? "Resume view" : "Pause view";
@@ -256,7 +268,7 @@ export function mountConsole({ onSend, onClose = () => {} }) {
         sendStatus.textContent = result?.message ?? "No writable connection; command was not sent.";
         return;
       }
-      append("TX", command.display, command.bytes.length, command.lines, result.transport);
+      append("TX", command.display, command.bytes.length, command.lines, result.transport, formatSelect.value.toUpperCase());
       sendStatus.textContent = `Sent ${command.bytes.length} bytes via ${result.transport}.`;
       history.push({ value: commandInput.value, format: formatSelect.value, lineEnding: endingSelect.value });
       if (history.length > MAX_HISTORY) history.shift();
@@ -297,10 +309,10 @@ export function mountConsole({ onSend, onClose = () => {} }) {
   renderMacros();
 
   return {
-    show() {
+    show({ focus = true } = {}) {
       panel.hidden = false;
       renderAll();
-      commandInput.focus();
+      if (focus) commandInput.focus();
     },
     hide() {
       panel.hidden = true;
@@ -310,14 +322,21 @@ export function mountConsole({ onSend, onClose = () => {} }) {
       if (panel.hidden) this.show();
       else this.hide();
     },
-    logRx(text, bytes, lines = 1, link = "") {
-      return append("RX", text, bytes, lines, link);
+    logRx(text, bytes, lines = 1, link = "", format = "TEXT") {
+      return append("RX", text, bytes, lines, link, format);
     },
-    logTx(text, bytes, lines = 1, link = "") {
-      return append("TX", text, bytes, lines, link);
+    logTx(text, bytes, lines = 1, link = "", format = "TEXT") {
+      return append("TX", text, bytes, lines, link, format);
+    },
+    isVisible() {
+      return !panel.hidden;
+    },
+    isPaused() {
+      return paused;
     },
     setTransport(value) {
       transport.textContent = value;
+      transport.classList.toggle("console-transport-active", /OPEN|WRITABLE|CONNECTED/.test(value));
     }
   };
 }

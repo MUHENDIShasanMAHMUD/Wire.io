@@ -1,5 +1,13 @@
 import { FORBIDDEN_KEYS, MAX_DEPTH, MAX_FIELDS, MAX_LINE_CHARS } from "./limits.js";
 
+const CHANNEL_ALIASES = {
+  voltage: "busV",
+  temperature: "temp",
+  ax: "axisX",
+  ay: "axisY",
+  az: "axisZ"
+};
+
 function assertSafeObject(value, depth = 0, budget = { fields: 0 }) {
   if (depth > MAX_DEPTH) throw new Error("Input nesting limit exceeded.");
   if (!value || typeof value !== "object") return value;
@@ -51,7 +59,13 @@ function normalizeTelemetry(record) {
   if (Array.isArray(record) || !record || typeof record !== "object") {
     throw new Error("Telemetry frame must be an object.");
   }
-  const timestamp = Number(record.timestamp ?? record.ts ?? Date.now());
+  const timestampValue = record.timestamp ?? record.ts ?? Date.now();
+  const numericTimestamp = Number(timestampValue);
+  const timestamp = Number.isFinite(numericTimestamp)
+    ? numericTimestamp
+    : typeof timestampValue === "string"
+      ? Date.parse(timestampValue)
+      : Number.NaN;
   if (!Number.isFinite(timestamp) || Math.abs(timestamp) > 8.64e15) throw new Error("Invalid telemetry timestamp.");
   const nestedValues = Object.hasOwn(record, "values");
   if (nestedValues && (!record.values || typeof record.values !== "object" || Array.isArray(record.values))) {
@@ -66,6 +80,9 @@ function normalizeTelemetry(record) {
       const numeric = Number(value);
       if (value.trim() !== "" && Number.isFinite(numeric)) values[key] = numeric;
     }
+  }
+  for (const [source, channel] of Object.entries(CHANNEL_ALIASES)) {
+    if (values[channel] === undefined && values[source] !== undefined) values[channel] = values[source];
   }
   if (Object.keys(values).length === 0) throw new Error("Telemetry frame has no numeric values.");
   return { timestamp, values };
