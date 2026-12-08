@@ -3,23 +3,25 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="A local-first telemetry, serial and protocol analysis studio with a virtual hardware simulator.">
+    <meta name="description" content="Local-first IoT telemetry: oscilloscope, session scrubbing, IndexedDB, WebSerial/WebSocket TX/RX in ASCII/HEX/Decimal, and optional lazy 3D.">
     <meta name="keywords" content="IoT, telemetry, serial analyzer, WebSerial, WebSocket, oscilloscope, local-first">
+    <meta name="author" content="Hasan Ali Mahmud · Hasan Tech Lab">
     <meta name="theme-color" content="#071014">
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
     <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), serial=(self)">
-    <title>wire.io — Local Telemetry Studio</title>
+    <title>wire.io — Local-First Telemetry &amp; TX/RX Studio</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="canonical" href="https://wire.hasantechlab.com/">
-    <meta property="og:title" content="wire.io — Local Telemetry Studio">
-    <meta property="og:description" content="A private, local-first IoT telemetry and protocol analysis workspace.">
+    <meta property="og:site_name" content="wire.io · Hasan Tech Lab">
+    <meta property="og:title" content="wire.io — Local-First Telemetry &amp; TX/RX Studio">
+    <meta property="og:description" content="Local-first IoT telemetry: oscilloscope, session scrubbing, IndexedDB, WebSerial/WebSocket TX/RX in ASCII/HEX/Decimal, and optional lazy 3D.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://wire.hasantechlab.com/">
-    <meta property="og:image" content="https://hasantechlab.com/assets/wire-io-card.png">
+    <meta property="og:image" content="https://wire.hasantechlab.com/wire-card.svg">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="wire.io — Local Telemetry Studio">
-    <meta name="twitter:description" content="Analyze local IoT telemetry without uploading your data.">
+    <meta name="twitter:title" content="wire.io — Local-First Telemetry &amp; TX/RX Studio">
+    <meta name="twitter:description" content="Local-first IoT telemetry: oscilloscope, session scrubbing, IndexedDB, WebSerial/WebSocket TX/RX in ASCII/HEX/Decimal, and optional lazy 3D.">
     <meta name="twitter:image" content="https://wire.hasantechlab.com/wire-card.svg">
     <link rel="stylesheet" href="/src/style.css">
     <script type="application/ld+json">
@@ -32,7 +34,7 @@
             "url": "https://wire.hasantechlab.com/",
             "applicationCategory": "DeveloperApplication",
             "operatingSystem": "Any",
-            "description": "A local-first browser-based IoT telemetry and protocol analysis studio.",
+            "description": "Local-first IoT telemetry with a multi-channel oscilloscope, time-travel session scrubbing, IndexedDB persistence, WebSerial and WebSocket TX/RX commands in ASCII, HEX and Decimal, plus an optional lazy-loaded Three.js spatial view.",
             "author": { "@id": "https://hasantechlab.com/#person" },
             "publisher": { "@id": "https://hasantechlab.com/#organization" }
           },
@@ -92,6 +94,7 @@
             <div><div class="eyebrow">LIVE TELEMETRY / CHANNEL MATRIX</div><h1>Signal Observatory</h1></div>
             <div class="header-readout"><span>STREAM RATE</span><strong id="rate-readout">60 <small>Hz</small></strong></div>
           </div>
+          <p class="product-intro">Local-first IoT telemetry with a multi-channel oscilloscope, time-travel sessions, IndexedDB storage, WebSerial/WebSocket TX/RX commands in ASCII, HEX and Decimal, and an optional 3D spatial view.</p>
           <div class="metric-grid" aria-live="polite">
             <article class="metric-card"><div class="metric-top"><span>BUS VOLTAGE</span><span class="metric-unit">V</span></div><strong id="voltage-value">—</strong><div class="metric-bar"><i id="voltage-bar"></i></div></article>
             <article class="metric-card"><div class="metric-top"><span>BOARD TEMP</span><span class="metric-unit">°C</span></div><strong id="temperature-value">—</strong><div class="metric-bar warm"><i id="temperature-bar"></i></div></article>
