@@ -51,7 +51,13 @@ export function mountConsole({ onSend, onClose = () => {} }) {
   let paused = false;
   let autoScroll = true;
   let renderFrame = 0;
+  let activityFrame = 0;
   let renderedThroughId = 0;
+  let rxCount = 0;
+  let txCount = 0;
+  let dragging = null;
+  let dragSize = { width: 0, height: 0 };
+  let positioned = false;
 
   const panel = element("section", "wire-console");
   panel.hidden = true;
@@ -60,10 +66,17 @@ export function mountConsole({ onSend, onClose = () => {} }) {
   const heading = element("div", "console-heading");
   heading.append(element("span", "console-eyebrow", "LOCAL LINK / TX-RX"), element("h2", "", "Command Console"));
   const transport = element("span", "console-transport", "OFFLINE · SIMULATOR");
+  const activity = element("span", "console-activity", "RX 0 · TX 0");
+  activity.setAttribute("aria-label", "Received and transmitted frame counts");
+  const resetPositionButton = element("button", "console-icon-button console-reset-button", "↺");
+  resetPositionButton.type = "button";
+  resetPositionButton.setAttribute("aria-label", "Center command console");
+  resetPositionButton.title = "Center command console";
   const closeButton = element("button", "console-icon-button", "×");
   closeButton.type = "button";
   closeButton.setAttribute("aria-label", "Close command console");
-  header.append(heading, transport, closeButton);
+  header.title = "Drag to move · double-click to center";
+  header.append(heading, transport, activity, resetPositionButton, closeButton);
 
   const toolbar = element("div", "console-toolbar");
   const filter = element("input", "console-filter");
@@ -178,8 +191,42 @@ export function mountConsole({ onSend, onClose = () => {} }) {
 
   function append(direction, text, bytes, lines, link, format) {
     const entry = log.append({ direction, text, bytes, lines, transport: link, format });
+    if (direction === "RX") rxCount += 1;
+    else txCount += 1;
+    if (!activityFrame) {
+      activityFrame = requestAnimationFrame(() => {
+        activityFrame = 0;
+        activity.textContent = `RX ${rxCount.toLocaleString()} · TX ${txCount.toLocaleString()}`;
+        activity.title = `${rxCount.toLocaleString()} frames received · ${txCount.toLocaleString()} frames sent`;
+      });
+    }
     scheduleRender();
     return entry;
+  }
+
+  function clampPosition(left, top) {
+    const margin = 8;
+    panel.style.width = `${Math.min(dragSize.width, Math.max(1, window.innerWidth - margin * 2))}px`;
+    panel.style.height = `${Math.min(dragSize.height, Math.max(1, window.innerHeight - margin * 2))}px`;
+    const rect = panel.getBoundingClientRect();
+    const maxLeft = Math.max(margin, window.innerWidth - rect.width - margin);
+    const maxTop = Math.max(margin, window.innerHeight - rect.height - margin);
+    panel.style.left = `${Math.max(margin, Math.min(left, maxLeft))}px`;
+    panel.style.top = `${Math.max(margin, Math.min(top, maxTop))}px`;
+  }
+
+  function centerPanel() {
+    dragging = null;
+    positioned = false;
+    panel.classList.add("wire-console-centered");
+    panel.classList.remove("wire-console-positioned");
+    panel.style.removeProperty("left");
+    panel.style.removeProperty("top");
+    panel.style.removeProperty("right");
+    panel.style.removeProperty("bottom");
+    panel.style.removeProperty("width");
+    panel.style.removeProperty("height");
+    panel.style.removeProperty("transform");
   }
 
   function renderMacros() {
@@ -204,6 +251,52 @@ export function mountConsole({ onSend, onClose = () => {} }) {
     panel.hidden = true;
     onClose();
   });
+  resetPositionButton.addEventListener("click", centerPanel);
+  header.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || event.button > 0) return;
+    if (event.target instanceof Element && event.target.closest("button, a, input, select, textarea")) return;
+    const rect = panel.getBoundingClientRect();
+    panel.classList.remove("wire-console-centered");
+    panel.classList.add("wire-console-positioned");
+    panel.style.left = `${rect.left}px`;
+    panel.style.top = `${rect.top}px`;
+    panel.style.right = "auto";
+    panel.style.bottom = "auto";
+    panel.style.transform = "none";
+    dragSize = { width: rect.width, height: rect.height };
+    positioned = true;
+    dragging = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      left: rect.left,
+      top: rect.top
+    };
+    header.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  header.addEventListener("pointermove", (event) => {
+    if (!dragging || dragging.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    clampPosition(
+      dragging.left + event.clientX - dragging.startX,
+      dragging.top + event.clientY - dragging.startY
+    );
+  });
+  function stopDragging(event) {
+    if (!dragging || dragging.pointerId !== event.pointerId) return;
+    dragging = null;
+    if (header.hasPointerCapture(event.pointerId)) header.releasePointerCapture(event.pointerId);
+  }
+  header.addEventListener("pointerup", stopDragging);
+  header.addEventListener("pointercancel", stopDragging);
+  header.addEventListener("dblclick", (event) => {
+    if (event.target instanceof Element && event.target.closest("button, a, input, select, textarea")) return;
+    centerPanel();
+  });
+  window.addEventListener("resize", () => {
+    if (positioned) clampPosition(Number.parseFloat(panel.style.left), Number.parseFloat(panel.style.top));
+  }, { passive: true });
   filter.addEventListener("input", renderAll);
   autoButton.addEventListener("click", () => {
     autoScroll = !autoScroll;
@@ -225,6 +318,12 @@ export function mountConsole({ onSend, onClose = () => {} }) {
   clearButton.addEventListener("click", () => {
     cancelAnimationFrame(renderFrame);
     renderFrame = 0;
+    cancelAnimationFrame(activityFrame);
+    activityFrame = 0;
+    rxCount = 0;
+    txCount = 0;
+    activity.textContent = "RX 0 · TX 0";
+    activity.title = "0 frames received · 0 frames sent";
     log.clear();
     renderedThroughId = 0;
     output.replaceChildren(element("li", "console-empty", "Console cleared."));

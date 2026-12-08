@@ -1,5 +1,4 @@
 const MAX_TOASTS = 5;
-const ACTIVITY_WINDOW_MS = 900;
 
 export function createToastManager() {
   const region = document.createElement("div");
@@ -9,7 +8,6 @@ export function createToastManager() {
   document.body.append(region);
 
   const active = new Map();
-  const activityBuckets = new Map();
 
   function remove(key) {
     const toast = active.get(key);
@@ -74,29 +72,5 @@ export function createToastManager() {
     return { dismiss: () => remove(key) };
   }
 
-  function activity(direction, transport) {
-    const normalizedTransport = transport === "WebSerial" ? "WEBSERIAL" : "WEBSOCKET";
-    const key = `${direction}:${normalizedTransport}`;
-    let bucket = activityBuckets.get(key);
-    if (!bucket) {
-      bucket = { count: 0, timeout: 0 };
-      activityBuckets.set(key, bucket);
-    }
-    bucket.count += 1;
-    if (bucket.timeout) return;
-    bucket.timeout = setTimeout(() => {
-      const count = bucket.count;
-      bucket.count = 0;
-      bucket.timeout = 0;
-      notify({
-        key: `activity:${key}`,
-        type: direction === "RX" ? "success" : "live",
-        title: `${direction} · ${normalizedTransport}`,
-        message: `${count} frame${count === 1 ? "" : "s"} ${direction === "RX" ? "received" : "sent"}`,
-        duration: 2_400
-      });
-    }, ACTIVITY_WINDOW_MS);
-  }
-
-  return { notify, dismiss: remove, activity };
+  return { notify, dismiss: remove };
 }

@@ -4,7 +4,8 @@ import { createParserClient } from "./core/worker-client.js";
 import { loadSession, saveSession } from "./core/storage.js";
 import { evaluateRules } from "./core/rules.js";
 import { validateWebSocketUrl } from "./core/websocket-url.js";
-import { missingChartChannels } from "./core/telemetry-mapping.js";
+import { CHART_CHANNELS, missingChartChannels } from "./core/telemetry-mapping.js";
+import { interpolateValueTransition } from "./core/chart-interpolation.js";
 import { createToastManager } from "./toasts.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -37,6 +38,7 @@ let commandConsole = null;
 let consoleMounting = null;
 let consoleDismissed = false;
 let mappingWarning = "";
+const chartTransitions = new Map();
 let simFrame = 0;
 let chartFrame = 0;
 let lastSampleAt = 0;
@@ -46,6 +48,7 @@ let streamWindowAt = Date.now();
 let streamWindowCount = 0;
 let pendingLines = 0;
 let lastPersistAt = 0;
+let lastSampleReceivedAt = 0;
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 let serialText = "";
@@ -96,13 +99,11 @@ async function sendConsoleCommand(command) {
     });
     serialWriteQueue = write.catch(() => {});
     await write;
-    toastManager.activity("TX", "WebSerial");
     return { sent: true, transport: "WebSerial" };
   }
   if (socket?.readyState === WebSocket.OPEN) {
     if (command.textPayload !== null) socket.send(command.textPayload);
     else socket.send(command.bytes);
-    toastManager.activity("TX", "WebSocket");
     return { sent: true, transport: "WebSocket" };
   }
   return {
@@ -147,7 +148,6 @@ function maybeAutoOpenConsole(instance) {
 }
 
 function recordRx(text, bytes, lines, link, format = "TEXT") {
-  toastManager.activity("RX", link);
   if (commandConsole) {
     commandConsole.logRx(text, bytes, lines, link, format);
     maybeAutoOpenConsole(commandConsole);
@@ -189,6 +189,28 @@ function clearMappingWarning() {
 }
 
 function pushSample(sample) {
+  const previous = buffer.size ? buffer.at(buffer.size - 1) : null;
+  const receivedAt = performance.now();
+  const sampleInterval = previous ? sample.timestamp - previous.timestamp : 0;
+  const transitionDuration = Math.max(80, Math.min(500, sampleInterval > 0 ? sampleInterval : 120));
+  for (const channel of CHART_CHANNELS) {
+    const target = sample.values?.[channel];
+    if (!Number.isFinite(target)) {
+      chartTransitions.delete(channel);
+      continue;
+    }
+    const existing = chartTransitions.get(channel);
+    const current = existing
+      ? interpolateValueTransition(existing, receivedAt)
+      : previous?.values?.[channel];
+    chartTransitions.set(channel, {
+      from: Number.isFinite(current) ? current : target,
+      to: target,
+      startedAt: receivedAt,
+      duration: transitionDuration
+    });
+  }
+  lastSampleReceivedAt = receivedAt;
   if (buffer.size === buffer.capacity && selectedIndex !== null) {
     selectedIndex = Math.max(0, selectedIndex - 1);
   }
@@ -271,7 +293,7 @@ function resizeCanvas() {
 }
 
 function drawChart(now) {
-  if (now - uiDrawAt < (performanceMode ? 100 : 33)) return;
+  if (now - uiDrawAt < (performanceMode ? 100 : 1000 / 60)) return;
   uiDrawAt = now;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
@@ -286,8 +308,25 @@ function drawChart(now) {
     context.stroke();
   }
   const end = selectedIndex === null ? buffer.size : Math.min(selectedIndex + 1, buffer.size);
-  const visibleStart = Math.max(0, end - 600);
+  if (!end) return;
+  const latest = buffer.at(end - 1);
+  const chartEnd = selectedIndex === null
+    ? latest.timestamp + (lastSampleReceivedAt ? Math.max(0, now - lastSampleReceivedAt) : 0)
+    : latest.timestamp;
+  const chartStart = chartEnd - 10_000;
+  let visibleStart = Math.max(0, end - 600);
+  while (visibleStart < end - 1 && buffer.at(visibleStart).timestamp < chartStart) visibleStart += 1;
   const visible = Array.from({ length: end - visibleStart }, (_, index) => buffer.at(visibleStart + index));
+  if (selectedIndex === null && visible.length) {
+    const newest = visible[visible.length - 1];
+    const values = { ...newest.values };
+    for (const channel of CHART_CHANNELS) {
+      const animated = interpolateValueTransition(chartTransitions.get(channel), now);
+      if (Number.isFinite(animated) && Number.isFinite(values[channel])) values[channel] = animated;
+    }
+    visible[visible.length - 1] = { timestamp: chartEnd, values };
+  }
+  const chartDuration = Math.max(1, chartEnd - chartStart);
   const channels = [
     { key: "busV", color: "#53f5c7", min: 0, max: 15 },
     { key: "temp", color: "#ffbf68", min: 10, max: 55 },
@@ -299,14 +338,16 @@ function drawChart(now) {
     context.beginPath();
     context.strokeStyle = channel.color;
     context.lineWidth = 1.5;
+    context.lineCap = "round";
+    context.lineJoin = "round";
     let hasPrevious = false;
-    visible.forEach((frame, index) => {
+    visible.forEach((frame) => {
       const value = valueFor(frame, channel.key);
       if (value === null) {
         hasPrevious = false;
         return;
       }
-      const x = visible.length < 2 ? width : (index / (visible.length - 1)) * width;
+      const x = Math.max(0, Math.min(width, ((frame.timestamp - chartStart) / chartDuration) * width));
       const y = height - Math.max(0, Math.min(1, (value - channel.min) / (channel.max - channel.min))) * (height - 10) - 5;
       if (!hasPrevious) context.moveTo(x, y);
       else context.lineTo(x, y);
@@ -314,7 +355,7 @@ function drawChart(now) {
     });
     context.stroke();
   }
-  $("#render-load").textContent = performanceMode ? "LITE · 10 FPS" : "NOMINAL · 30 FPS";
+  $("#render-load").textContent = performanceMode ? "LITE · 10 FPS" : "NOMINAL · 60 FPS";
 }
 
 function requestRedraw(time) {

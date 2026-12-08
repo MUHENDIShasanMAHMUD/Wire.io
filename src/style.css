@@ -119,15 +119,21 @@ td:first-child { color: #70898b; }
 .performance-mode *, .performance-mode *::before, .performance-mode *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
 .wire-console { position: fixed; z-index: 8; right: 22px; bottom: 20px; width: min(940px, calc(100vw - 44px)); max-height: min(76vh, 760px); display: flex; flex-direction: column; border: 1px solid #264047; background: #05070a; box-shadow: 0 18px 70px rgba(0, 0, 0, .66); color: #dce8e7; font-family: var(--mono); }
 .wire-console[hidden] { display: none; }
-.console-header { min-height: 54px; padding: 9px 14px; display: flex; align-items: center; gap: 16px; border-bottom: 1px solid #1d3035; background: #0a1115; }
+.wire-console-positioned { overflow: auto; }
+.console-header { min-height: 54px; padding: 9px 14px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #1d3035; background: #0a1115; cursor: grab; touch-action: none; user-select: none; }
+.console-header:active { cursor: grabbing; }
 .console-heading { flex: 1; }
 .console-eyebrow { color: #6b8588; font: 8px var(--mono); letter-spacing: .12em; }
 .console-heading h2 { margin-top: 3px; color: #d9e8e5; font: 13px var(--mono); letter-spacing: .02em; }
 .console-transport { color: #829194; font: 8px var(--mono); white-space: nowrap; }
+.console-activity { color: #71888b; font: 8px var(--mono); white-space: nowrap; }
 .console-transport::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: #728184; vertical-align: 1px; }
 .console-transport-active { color: var(--teal); }
 .console-transport-active::before { background: var(--teal); box-shadow: 0 0 8px rgba(83, 245, 199, .7); }
 .console-icon-button { width: 30px; height: 30px; border: 1px solid #2a4146; background: transparent; color: #a9bfbd; cursor: pointer; font-size: 19px; }
+.console-reset-button { width: 25px; height: 28px; color: #71888b; font-size: 15px; }
+.console-header button { cursor: pointer; touch-action: manipulation; }
+.wire-console-centered { top: 50%; left: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); }
 .console-toolbar { padding: 8px 11px; display: flex; align-items: center; gap: 7px; border-bottom: 1px solid #15262b; }
 .console-filter, .console-select, .console-macro-input { min-width: 0; height: 30px; border: 1px solid #23373c; border-radius: 0; background: #090f13; color: #c8d8d6; font: 9px var(--mono); }
 .console-filter { flex: 1; padding: 0 9px; }
@@ -159,7 +165,7 @@ td:first-child { color: #70898b; }
 .console-macro-chip:hover { border-color: var(--teal); color: var(--teal); }
 .console-macro-form { display: grid; grid-template-columns: minmax(100px, .7fr) minmax(150px, 1.6fr) auto; gap: 7px; }
 .console-macro-input { padding: 0 8px; }
-.toast-region { position: fixed; z-index: 20; top: 14px; right: 14px; width: min(360px, calc(100vw - 28px)); display: grid; gap: 8px; pointer-events: none; }
+.toast-region { position: fixed; z-index: 20; right: auto; bottom: 14px; left: 14px; width: min(360px, calc(100vw - 28px)); display: grid; gap: 8px; pointer-events: none; }
 .toast { padding: 11px 12px; display: flex; align-items: flex-start; gap: 10px; border: 1px solid #294148; border-left: 3px solid var(--blue); background: rgba(7, 16, 20, .97); box-shadow: 0 10px 32px rgba(0, 0, 0, .45); pointer-events: auto; animation: toast-enter .18s ease-out; }
 .toast[data-type="success"] { border-left-color: var(--teal); }
 .toast[data-type="live"] { border-left-color: var(--blue); }
@@ -177,6 +183,7 @@ td:first-child { color: #70898b; }
 @keyframes toast-pulse { 50% { box-shadow: 0 10px 32px rgba(255, 191, 104, .18); } }
 @media (max-width: 620px) {
   .wire-console { inset: 8px; width: auto; max-height: none; }
+  .wire-console.wire-console-centered { inset: 8px; width: auto; height: auto; max-height: none; transform: none; }
   .console-output { flex: 1; max-height: none; }
   .console-toolbar { flex-wrap: wrap; }
   .console-filter { flex-basis: 100%; }
@@ -187,6 +194,8 @@ td:first-child { color: #70898b; }
   .console-field { flex: 1; min-width: 100px; }
   .console-send { flex: 1 1 100%; margin: 0; }
   .console-macro-form { grid-template-columns: 1fr; }
+  .console-header { gap: 7px; padding-inline: 9px; }
+  .console-activity, .console-transport { font-size: 7px; }
 }
 
 @media (max-width: 850px) {

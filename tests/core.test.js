@@ -6,6 +6,7 @@ import { validateWebSocketUrl } from "../src/core/websocket-url.js";
 import { encodeCommand, MAX_COMMAND_BYTES } from "../src/core/command-codec.js";
 import { ConsoleLogBuffer, MAX_CONSOLE_ENTRIES } from "../src/core/console-log.js";
 import { CHART_CHANNELS, missingChartChannels } from "../src/core/telemetry-mapping.js";
+import { interpolateValueTransition } from "../src/core/chart-interpolation.js";
 
 describe("telemetry parser", () => {
   it("parses JSON and key-value frames into finite numeric values", () => {
@@ -100,6 +101,16 @@ describe("telemetry ring buffer", () => {
     const buffer = new TelemetryBuffer(2);
     buffer.replace([1, 2, 3]);
     expect(buffer.toArray()).toEqual([2, 3]);
+  });
+});
+
+describe("chart value interpolation", () => {
+  it("smoothly eases sparse sample values and clamps before and after the transition", () => {
+    const transition = { from: 2, to: 12, startedAt: 100, duration: 500 };
+    expect(interpolateValueTransition(transition, 50)).toBe(2);
+    expect(interpolateValueTransition(transition, 350)).toBe(7);
+    expect(interpolateValueTransition(transition, 700)).toBe(12);
+    expect(interpolateValueTransition(null, 350)).toBeNull();
   });
 });
 
