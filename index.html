@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="A local-first telemetry, serial and protocol analysis studio with a virtual hardware simulator.">
+    <meta name="keywords" content="IoT, telemetry, serial analyzer, WebSerial, WebSocket, oscilloscope, local-first">
+    <meta name="theme-color" content="#071014">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
+    <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), serial=(self)">
+    <title>wire.io — Local Telemetry Studio</title>
+    <link rel="canonical" href="https://wire.hasantechlab.com/">
+    <meta property="og:title" content="wire.io — Local Telemetry Studio">
+    <meta property="og:description" content="A private, local-first IoT telemetry and protocol analysis workspace.">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://wire.hasantechlab.com/">
+    <meta property="og:image" content="https://hasantechlab.com/assets/wire-io-card.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="wire.io — Local Telemetry Studio">
+    <meta name="twitter:description" content="Analyze local IoT telemetry without uploading your data.">
+    <meta name="twitter:image" content="https://wire.hasantechlab.com/wire-card.svg">
+    <link rel="stylesheet" href="/src/style.css">
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "name": "wire.io",
+            "url": "https://wire.hasantechlab.com/",
+            "applicationCategory": "DeveloperApplication",
+            "operatingSystem": "Any",
+            "description": "A local-first browser-based IoT telemetry and protocol analysis studio.",
+            "author": { "@id": "https://hasantechlab.com/#person" },
+            "publisher": { "@id": "https://hasantechlab.com/#organization" }
+          },
+          {
+            "@type": "Person",
+            "@id": "https://hasantechlab.com/#person",
+            "name": "Hasan Ali Mahmud",
+            "url": "https://hasantechlab.com/",
+            "jobTitle": "Mechatronics Engineer"
+          },
+          {
+            "@type": "Organization",
+            "@id": "https://hasantechlab.com/#organization",
+            "name": "Hasan Tech Lab",
+            "url": "https://hasantechlab.com/"
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="wire.io home"><span class="brand-mark">W</span><span>wire<span class="brand-dot">.</span>io</span></a>
+        <nav class="top-nav" aria-label="Main navigation">
+          <a href="https://hasantechlab.com/" target="_blank" rel="noopener noreferrer">Hasan Tech Lab ↗</a>
+          <button id="console-toggle" class="quiet-button" type="button" aria-expanded="false">TX/RX CONSOLE</button>
+          <button id="performance-toggle" class="quiet-button" type="button" aria-pressed="false">PERFORMANCE: NORMAL</button>
+        </nav>
+      </header>
+      <main class="workspace">
+        <aside class="sidebar" aria-label="Telemetry controls">
+          <div class="section-label">SOURCE / INPUT</div>
+          <div class="source-status"><span class="live-dot" id="status-dot"></span><span id="source-status">SIMULATOR ACTIVE</span></div>
+          <button id="simulator-toggle" class="control-button active" type="button">Pause simulator</button>
+          <button id="serial-connect" class="control-button" type="button">Connect WebSerial</button>
+          <form id="socket-form" class="socket-form">
+            <label for="socket-url">WebSocket endpoint</label>
+            <div class="socket-row"><input id="socket-url" type="url" inputmode="url" placeholder="ws://localhost:8080" autocomplete="off"><button type="submit" aria-label="Connect WebSocket">↗</button></div>
+          </form>
+          <div class="section-label section-spaced">SESSION / TIME TRAVEL</div>
+          <div class="session-stats"><span>BUFFERED</span><strong id="buffer-count">0 / 10,000</strong></div>
+          <label class="scrub-label" for="time-scrubber"><span>TIME SCRUBBER</span><span id="time-readout">LIVE</span></label>
+          <input id="time-scrubber" type="range" min="0" max="0" value="0" aria-label="Scrub telemetry history">
+          <button id="live-button" class="control-button secondary" type="button">Return to live</button>
+          <div class="section-label section-spaced">DATA / SESSION</div>
+          <div class="file-actions">
+            <button id="export-button" class="control-button secondary" type="button">Export .wire.json</button>
+            <label class="control-button secondary file-label" for="import-file">Import session<input id="import-file" type="file" accept=".wire.json,.json,.csv,.ndjson,text/csv,application/json,application/x-ndjson"></label>
+          </div>
+          <button id="copy-config" class="control-button secondary" type="button">Copy safe embed config</button>
+          <button id="spatial-toggle" class="control-button secondary" type="button" aria-pressed="false">Enable spatial view</button>
+          <div class="privacy-note"><span class="shield">◇</span><span>LOCAL SESSION<br><strong>Nothing is uploaded.</strong></span></div>
+        </aside>
+        <section class="telemetry-area" aria-label="Telemetry visualization">
+          <div class="instrument-header">
+            <div><div class="eyebrow">LIVE TELEMETRY / CHANNEL MATRIX</div><h1>Signal Observatory</h1></div>
+            <div class="header-readout"><span>STREAM RATE</span><strong id="rate-readout">60 <small>Hz</small></strong></div>
+          </div>
+          <div class="metric-grid" aria-live="polite">
+            <article class="metric-card"><div class="metric-top"><span>BUS VOLTAGE</span><span class="metric-unit">V</span></div><strong id="voltage-value">—</strong><div class="metric-bar"><i id="voltage-bar"></i></div></article>
+            <article class="metric-card"><div class="metric-top"><span>BOARD TEMP</span><span class="metric-unit">°C</span></div><strong id="temperature-value">—</strong><div class="metric-bar warm"><i id="temperature-bar"></i></div></article>
+            <article class="metric-card"><div class="metric-top"><span>IMU / AXIS Z</span><span class="metric-unit">g</span></div><strong id="axis-value">—</strong><div class="metric-bar blue"><i id="axis-bar"></i></div></article>
+          </div>
+          <div class="chart-panel">
+            <div class="panel-heading"><div><span class="eyebrow">OSCILLOSCOPE / 01</span><h2>Multi-channel trace</h2></div><div class="chart-legend"><span><i class="legend-a"></i>Voltage</span><span><i class="legend-b"></i>Temperature</span><span><i class="legend-c"></i>IMU Z</span></div></div>
+            <canvas id="scope" aria-label="Live telemetry chart showing voltage, temperature, and IMU readings"></canvas>
+            <div class="chart-axis"><span>−10 s</span><span>−5 s</span><span id="chart-latest">NOW</span></div>
+          </div>
+          <div class="bottom-grid">
+            <section class="packet-panel" aria-label="Recent telemetry packets">
+              <div class="panel-heading compact"><div><span class="eyebrow">PACKET INSPECTOR</span><h2>Recent frames</h2></div><span class="packet-count" id="packet-count">0 FRAMES</span></div>
+              <div class="packet-table-wrap"><table><thead><tr><th>TIME</th><th>VOLTAGE</th><th>TEMP</th><th>AXIS Z</th></tr></thead><tbody id="packet-rows"></tbody></table></div>
+            </section>
+            <aside class="system-panel" aria-label="System information">
+              <span class="eyebrow">SYSTEM / HEALTH</span><h2>Runtime status</h2>
+              <div class="health-row"><span>RENDER LOAD</span><strong id="render-load">—</strong></div>
+              <div class="health-row"><span>DEVICE CORES</span><strong id="core-count">—</strong></div>
+              <div class="health-row"><span>HISTORY WINDOW</span><strong>10,000 samples</strong></div>
+              <div class="health-row"><span>PERSISTENCE</span><strong id="storage-status">IndexedDB</strong></div>
+              <p id="notice" role="status" aria-live="polite">Virtual hardware online · Local-first mode enabled.</p>
+            </aside>
+          </div>
+        </section>
+      </main>
+      <footer class="footer"><span>WIRE.IO / LOCAL TELEMETRY STUDIO</span><span>ENGINEERED BY <a href="https://hasantechlab.com/" target="_blank" rel="noopener noreferrer">HASAN TECH LAB</a> · Hasan Ali Mahmud</span></footer>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

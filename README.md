@@ -1,0 +1,36 @@
+# wire.io — Local Telemetry Studio
+
+wire.io is a browser-only telemetry workspace. Simulator data, imported sessions, and saved history stay on the device; there is no login, backend, or automatic telemetry upload.
+
+## Run locally
+
+Requires Node.js 22.12 or newer.
+
+```sh
+npm ci
+npm run dev
+npm test
+npm run lint
+npm run build
+```
+
+The production build is written to `dist/`. Deploy that directory to a static host configured to apply the included `public/_headers` file. The application is intended for `https://wire.hasantechlab.com/`; its canonical URL and organization metadata point to Hasan Tech Lab at `https://hasantechlab.com/`.
+
+## Use
+
+- The virtual source starts automatically and samples at approximately 60 Hz. The chart redraw is capped at 30 Hz (10 Hz in performance mode).
+- WebSerial requires a supported Chromium browser and a secure context (HTTPS or localhost). Serial input accepts one JSON or `key=value` frame per line.
+- WebSocket input accepts `wss://` endpoints for remote/LAN hosts; plaintext `ws://` is restricted to loopback. Connection settings are not persisted or included in exports.
+- Import accepts `.wire.json`/JSON (`{ "frames": [...] }`), CSV with a header row, or NDJSON. Imports are capped at 10 MB and 10,000 frames.
+- The ring buffer holds up to 10,000 samples. The latest local session is persisted in IndexedDB when available.
+- Export writes a `.wire.json` file after confirmation. The copied embed configuration contains only a fixed simulator/scope selection; neither helper includes endpoint credentials.
+- The optional spatial topology is loaded on demand, so Three.js is excluded from the initial JavaScript bundle.
+- The TX/RX console is lazy-loaded from the top bar. It sends UTF-8 text or raw HEX/decimal bytes over an open WebSerial/WebSocket transport, keeps a bounded 500-entry local log, and stores custom macros only in localStorage after confirmation. Command history is memory-only for the current page session.
+
+## Security and hosting notes
+
+Input size, nesting, field count, pending parser work, and stream rate are bounded. Parsed records reject prototype-related keys and rendered stream values are inserted as text. WebSocket protocols are checked and URLs with embedded username/password are rejected.
+
+The document includes a CSP meta policy. `public/_headers` supplies response security headers on static hosts that support the `_headers` convention; verify the deployed response headers on the selected host, because a local Vite preview does not apply deployment header files. CSP must continue to permit custom WebSocket connections for the user-selected `ws:`/`wss:` endpoint. WebSerial additionally requires browser support and HTTPS.
+
+See [SECURITY.md](./SECURITY.md) for the controls and audit limitations.

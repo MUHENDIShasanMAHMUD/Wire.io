@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#071014"/>
+  <path d="M0 470h1200M0 500h1200M90 0v630M120 0v630" stroke="#14272c" stroke-width="2"/>
+  <rect x="100" y="185" width="82" height="82" fill="none" stroke="#53f5c7" stroke-width="3"/>
+  <text x="120" y="244" fill="#53f5c7" font-family="monospace" font-size="48">W</text>
+  <text x="220" y="250" fill="#dce8e7" font-family="Arial,sans-serif" font-size="86" font-weight="700">wire.io</text>
+  <text x="104" y="347" fill="#8da3a4" font-family="monospace" font-size="28">LOCAL TELEMETRY STUDIO</text>
+  <path d="M105 435h135l45-72 42 104 48-130 55 95h106l39-52 37 41h93" fill="none" stroke="#53f5c7" stroke-width="4"/>
+</svg>

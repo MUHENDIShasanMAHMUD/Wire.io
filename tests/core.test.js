@@ -1,0 +1,150 @@
+import { describe, expect, it } from "vitest";
+import { parseCsvLine, parseSessionPayload, parseSessionText, parseTelemetryLine } from "../src/core/parser.js";
+import { TelemetryBuffer } from "../src/core/ring-buffer.js";
+import { evaluateRules } from "../src/core/rules.js";
+import { validateWebSocketUrl } from "../src/core/websocket-url.js";
+import { encodeCommand, MAX_COMMAND_BYTES } from "../src/core/command-codec.js";
+import { ConsoleLogBuffer, MAX_CONSOLE_ENTRIES } from "../src/core/console-log.js";
+
+describe("telemetry parser", () => {
+  it("parses JSON and key-value frames into finite numeric values", () => {
+    expect(parseTelemetryLine('{"timestamp":10,"busV":"3.3","label":"ok"}')).toEqual({
+      timestamp: 10,
+      values: { busV: 3.3 }
+    });
+    expect(parseTelemetryLine("temp=24.5,axisZ=-0.2").values).toEqual({ temp: 24.5, axisZ: -0.2 });
+  });
+
+  it("handles quoted CSV cells and rejects malformed rows", () => {
+    expect(parseCsvLine('"busV","temp"')).toEqual(["busV", "temp"]);
+    expect(parseCsvLine('"3.3","2,4"', ["busV", "temp"])).toEqual({ busV: "3.3", temp: "2,4" });
+    expect(() => parseCsvLine('"unterminated')).toThrow("Unterminated");
+    expect(() => parseSessionText("busV,temp\n3.3", "csv")).toThrow("does not match");
+  });
+
+  it("rejects prototype keys, malformed data, oversized lines, and non-numeric frames", () => {
+    expect(() => parseTelemetryLine('{"__proto__":{"polluted":true},"busV":3}')).toThrow("Unsafe");
+    expect(() => parseTelemetryLine('{"constructor":1,"busV":3}')).toThrow("Unsafe");
+    expect(() => parseTelemetryLine('{"busV":')).toThrow();
+    expect(() => parseTelemetryLine("x".repeat(4_097))).toThrow("too long");
+    expect(() => parseTelemetryLine('{"label":"not numeric"}')).toThrow("no numeric");
+  });
+
+  it("bounds and validates session imports", () => {
+    expect(parseSessionText('{"frames":[{"timestamp":1,"busV":3}]}')).toHaveLength(1);
+    expect(parseSessionPayload([{ timestamp: 2, values: { busV: 3.2, temp: 24 } }])).toEqual([
+      { timestamp: 2, values: { busV: 3.2, temp: 24 } }
+    ]);
+    expect(parseSessionText('{"frames":[{"timestamp":2,"values":{"busV":3.2,"temp":24}}]}')).toHaveLength(1);
+    expect(() => parseSessionPayload([{ timestamp: 2, values: "__proto__" }])).toThrow("must be an object");
+    expect(() => parseSessionText('{"frames":[{"timestamp":1,"__proto__":{},"busV":3}]}')).toThrow("Unsafe");
+    expect(() => parseSessionText("not-json")).toThrow();
+    expect(() => parseTelemetryLine('{"timestamp":1e100,"busV":3}')).toThrow("timestamp");
+    const manyFrames = JSON.stringify({ frames: Array.from({ length: 130 }, (_, timestamp) => ({ timestamp, busV: 3, temp: 20, axisZ: 0 })) });
+    expect(parseSessionText(manyFrames)).toHaveLength(130);
+  });
+});
+
+describe("WebSocket URL validation", () => {
+  it("allows TLS endpoints and plaintext loopback endpoints", () => {
+    expect(validateWebSocketUrl("wss://telemetry.example/socket").protocol).toBe("wss:");
+    expect(validateWebSocketUrl("ws://localhost:8080").hostname).toBe("localhost");
+    expect(validateWebSocketUrl("ws://127.0.0.1:8080").hostname).toBe("127.0.0.1");
+    expect(validateWebSocketUrl("ws://[::1]:8080").hostname).toBe("[::1]");
+  });
+
+  it("rejects plaintext remote hosts, unsafe schemes, and embedded credentials", () => {
+    expect(() => validateWebSocketUrl("ws://telemetry.example/socket")).toThrow("Use wss://");
+    expect(() => validateWebSocketUrl("javascript:alert(1)")).toThrow("must use ws:// or wss://");
+    expect(() => validateWebSocketUrl("wss://user:secret@telemetry.example/socket")).toThrow("credentials");
+  });
+});
+
+describe("telemetry ring buffer", () => {
+  it("retains chronological order and drops only the oldest values at capacity", () => {
+    const buffer = new TelemetryBuffer(3);
+    buffer.push("a");
+    buffer.push("b");
+    buffer.push("c");
+    buffer.push("d");
+    expect(buffer.size).toBe(3);
+    expect(buffer.toArray()).toEqual(["b", "c", "d"]);
+    expect(buffer.at(0)).toBe("b");
+    expect(buffer.at(3)).toBeUndefined();
+  });
+
+  it("rejects invalid capacities and imports only the newest capacity entries", () => {
+    expect(() => new TelemetryBuffer(0)).toThrow(RangeError);
+    const buffer = new TelemetryBuffer(2);
+    buffer.replace([1, 2, 3]);
+    expect(buffer.toArray()).toEqual([2, 3]);
+  });
+});
+
+describe("telemetry rules", () => {
+  const rules = [{ id: "hot", field: "temp", operator: ">=", threshold: 70 }];
+
+  it("triggers matching rules and ignores missing or non-numeric fields", () => {
+    expect(evaluateRules({ values: { temp: 70 } }, rules)).toEqual(rules);
+    expect(evaluateRules({ values: { temp: 69.9 } }, rules)).toEqual([]);
+    expect(evaluateRules({ values: { temp: "70" } }, rules)).toEqual([]);
+  });
+
+  describe("command encoding", () => {
+    it("encodes UTF-8 text and exact selected line endings", () => {
+      expect(encodeCommand({ value: "PING", format: "text", lineEnding: "none" })).toMatchObject({
+        bytes: new TextEncoder().encode("PING"),
+        textPayload: "PING",
+        lines: 1
+      });
+      expect(Array.from(encodeCommand({ value: "STATUS", lineEnding: "lf" }).bytes)).toEqual([83, 84, 65, 84, 85, 83, 10]);
+      expect(Array.from(encodeCommand({ value: "PING", lineEnding: "crlf" }).bytes)).toEqual([80, 73, 78, 71, 13, 10]);
+      expect(Array.from(encodeCommand({ value: "PING", lineEnding: "cr" }).bytes)).toEqual([80, 73, 78, 71, 13]);
+    });
+
+    it("parses HEX and decimal bytes and supports byte-mode line endings", () => {
+      expect(Array.from(encodeCommand({ value: "AA 55 01 0A", format: "hex" }).bytes)).toEqual([0xaa, 0x55, 1, 10]);
+      expect(Array.from(encodeCommand({ value: "0xAA, 0x55, 01, 0A", format: "hex" }).bytes)).toEqual([0xaa, 0x55, 1, 10]);
+      expect(Array.from(encodeCommand({ value: "170,85,1,10", format: "decimal", lineEnding: "lf" }).bytes)).toEqual([170, 85, 1, 10, 10]);
+      expect(Array.from(encodeCommand({ value: "170 85 1 10", format: "decimal" }).bytes)).toEqual([170, 85, 1, 10]);
+    });
+
+    it("rejects malformed, out-of-range, empty, and oversized commands", () => {
+      for (const value of ["A", "GG", "AA,,55", "  ", "0xAA55"]) {
+        expect(() => encodeCommand({ value, format: "hex" })).toThrow();
+      }
+      for (const value of ["256", "-1", "1.5", "1,,2"]) {
+        expect(() => encodeCommand({ value, format: "decimal" })).toThrow();
+      }
+      expect(() => encodeCommand({ value: "", format: "text", lineEnding: "lf" })).toThrow("Enter a command");
+      expect(() => encodeCommand({ value: "x".repeat(MAX_COMMAND_BYTES + 1) })).toThrow("4 KB");
+      expect(() => encodeCommand({ value: "😀".repeat(1_500), format: "text" })).toThrow("Encoded command exceeds");
+      expect(() => encodeCommand({ value: "F".repeat(4_097), format: "hex" })).toThrow("4 KB");
+      expect(() => encodeCommand({ value: "PING", lineEnding: "bogus" })).toThrow("line ending");
+    });
+  });
+
+  describe("console log buffer", () => {
+    it("keeps bounded chronological entries and filters tags and payload safely", () => {
+      const log = new ConsoleLogBuffer(3);
+      log.append({ direction: "RX", text: "boot ready", bytes: 10, transport: "WebSerial" });
+      log.append({ direction: "TX", text: "PING", bytes: 4, transport: "WebSocket" });
+      log.append({ direction: "RX", text: "status ok", bytes: 9 });
+      log.append({ direction: "RX", text: "<img onerror=alert(1)>", bytes: 22 });
+      expect(log.size).toBe(3);
+      expect(log.snapshot().map((entry) => entry.text)).toEqual(["PING", "status ok", "<img onerror=alert(1)>"]);
+      expect(log.snapshot("websocket").map((entry) => entry.direction)).toEqual(["TX"]);
+      expect(log.snapshot("img")).toHaveLength(1);
+      expect(() => log.append({ direction: "INVALID", text: "x" })).toThrow("RX or TX");
+      log.clear();
+      expect(log.snapshot()).toEqual([]);
+      expect(() => new ConsoleLogBuffer(MAX_CONSOLE_ENTRIES + 1)).toThrow(RangeError);
+    });
+  });
+
+  it("rejects malformed or oversized rule sets", () => {
+    expect(() => evaluateRules({ values: {} }, [{ field: "__proto__", operator: ">", threshold: 0 }])).toThrow();
+    expect(() => evaluateRules({ values: {} }, [{ field: "temp", operator: "matches", threshold: 0 }])).toThrow();
+    expect(() => evaluateRules({ values: {} }, Array(33).fill(rules[0]))).toThrow();
+  });
+});
