@@ -28,61 +28,131 @@ function addMesh(group, geometry, material, position, scale, rotation = [0, 0, 0
 
 function makeWingGeometry() {
   const shape = new THREE.Shape();
-  shape.moveTo(-0.15, 0.35);
-  shape.lineTo(-1.45, -0.3);
-  shape.lineTo(-1.13, -0.86);
-  shape.lineTo(0, -0.5);
-  shape.lineTo(1.13, -0.86);
-  shape.lineTo(1.45, -0.3);
-  shape.lineTo(0.15, 0.35);
+  shape.moveTo(-0.2, 0.43);
+  shape.lineTo(-1.42, -0.12);
+  shape.quadraticCurveTo(-1.5, -0.18, -1.35, -0.28);
+  shape.lineTo(-0.32, -0.62);
+  shape.lineTo(0.32, -0.62);
+  shape.lineTo(1.35, -0.28);
+  shape.quadraticCurveTo(1.5, -0.18, 1.42, -0.12);
+  shape.lineTo(0.2, 0.43);
   shape.closePath();
-  return new THREE.ShapeGeometry(shape);
+  return new THREE.ExtrudeGeometry(shape, {
+    depth: 0.075,
+    bevelEnabled: true,
+    bevelSegments: 1,
+    steps: 1,
+    bevelSize: 0.035,
+    bevelThickness: 0.025
+  });
+}
+
+function makeCarPlanform() {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.49, -1.12);
+  shape.quadraticCurveTo(-0.68, -0.9, -0.67, -0.48);
+  shape.lineTo(-0.59, 0.48);
+  shape.quadraticCurveTo(-0.55, 1.06, -0.27, 1.2);
+  shape.quadraticCurveTo(0, 1.3, 0.27, 1.2);
+  shape.quadraticCurveTo(0.55, 1.06, 0.59, 0.48);
+  shape.lineTo(0.67, -0.48);
+  shape.quadraticCurveTo(0.68, -0.9, 0.49, -1.12);
+  shape.quadraticCurveTo(0, -1.28, -0.49, -1.12);
+  return shape;
+}
+
+function extrudePlanform(shape, depth, bevel = 0.025) {
+  return new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelSegments: 1,
+    steps: 1,
+    bevelSize: bevel,
+    bevelThickness: bevel
+  });
+}
+
+function addBeam(group, geometry, material, start, end, radius) {
+  const direction = new THREE.Vector3().subVectors(end, start);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.position.copy(start).addScaledVector(direction, 0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.clone().normalize());
+  mesh.scale.set(radius, direction.length(), radius);
+  group.add(mesh);
+  return mesh;
 }
 
 function buildModels(scene, materials) {
-  const box = new THREE.BoxGeometry(1, 1, 1);
   const cylinder = new THREE.CylinderGeometry(1, 1, 1, 12);
+  const taperedBeam = new THREE.CylinderGeometry(0.7, 1, 1, 10);
   const cone = new THREE.ConeGeometry(1, 1, 12);
-  const sphere = new THREE.SphereGeometry(1, 12, 8);
-  const rotorRing = new THREE.TorusGeometry(1, 0.035, 5, 24);
+  const sphere = new THREE.SphereGeometry(1, 20, 12);
+  const wheel = new THREE.CylinderGeometry(1, 1, 1, 16);
+  const rotorBlade = new THREE.CapsuleGeometry(0.035, 0.28, 3, 8);
+  const rotorRing = new THREE.TorusGeometry(1, 0.025, 5, 24);
+  const jetFuselage = new THREE.LatheGeometry([
+    new THREE.Vector2(0.055, -1.18),
+    new THREE.Vector2(0.11, -0.98),
+    new THREE.Vector2(0.17, -0.55),
+    new THREE.Vector2(0.19, 0.05),
+    new THREE.Vector2(0.15, 0.62),
+    new THREE.Vector2(0.09, 1.05),
+    new THREE.Vector2(0.015, 1.34)
+  ], 16);
   const jetWing = makeWingGeometry();
+  const tailWing = makeWingGeometry();
+  const carPlanform = makeCarPlanform();
+  const carBody = extrudePlanform(carPlanform, 0.28, 0.045);
+  const cabinShape = new THREE.Shape();
+  cabinShape.moveTo(-0.36, -0.53);
+  cabinShape.quadraticCurveTo(-0.44, -0.25, -0.36, 0.42);
+  cabinShape.quadraticCurveTo(-0.3, 0.77, -0.17, 0.84);
+  cabinShape.quadraticCurveTo(0, 0.91, 0.17, 0.84);
+  cabinShape.quadraticCurveTo(0.3, 0.77, 0.36, 0.42);
+  cabinShape.quadraticCurveTo(0.44, -0.25, 0.36, -0.53);
+  cabinShape.quadraticCurveTo(0, -0.68, -0.36, -0.53);
+  const carCabin = extrudePlanform(cabinShape, 0.34, 0.025);
+  const carRoofShape = new THREE.Shape();
+  carRoofShape.moveTo(-0.29, -0.36);
+  carRoofShape.quadraticCurveTo(-0.33, 0.3, -0.19, 0.65);
+  carRoofShape.quadraticCurveTo(0, 0.77, 0.19, 0.65);
+  carRoofShape.quadraticCurveTo(0.33, 0.3, 0.29, -0.36);
+  carRoofShape.quadraticCurveTo(0, -0.47, -0.29, -0.36);
+  const carRoof = extrudePlanform(carRoofShape, 0.07, 0.018);
   const drone = new THREE.Group();
   const jet = new THREE.Group();
   const car = new THREE.Group();
 
-  addMesh(drone, box, materials.body, [0, 0.08, 0], [0.58, 0.24, 0.72]);
-  addMesh(drone, cone, materials.marker, [0, 0.08, 0.48], [0.2, 0.26, 0.2], [Math.PI / 2, 0, 0]);
-  addMesh(drone, box, materials.trim, [0, -0.08, -0.03], [0.13, 0.1, 0.78]);
-  addMesh(drone, box, materials.trim, [0, -0.08, 0], [1.95, 0.1, 0.13]);
+  addMesh(drone, sphere, materials.body, [0, 0.02, 0], [0.39, 0.16, 0.49]);
+  addMesh(drone, sphere, materials.glass, [0, 0.12, 0.06], [0.22, 0.12, 0.26]);
+  addMesh(drone, cone, materials.marker, [0, 0.04, 0.52], [0.12, 0.27, 0.12], [Math.PI / 2, 0, 0]);
   for (const x of [-0.82, 0.82]) {
     for (const z of [-0.68, 0.68]) {
-      addMesh(drone, sphere, materials.trim, [x, 0.12, z], [0.18, 0.13, 0.18]);
-      addMesh(drone, cylinder, materials.accent, [x, 0.2, z], [0.09, 0.12, 0.09]);
-      addMesh(drone, rotorRing, materials.glow, [x, 0.23, z], [0.26, 0.26, 0.26], [Math.PI / 2, 0, 0]);
-      addMesh(drone, box, materials.glow, [x, 0.25, z], [0.44, 0.025, 0.045]);
-      addMesh(drone, box, materials.glow, [x, 0.25, z], [0.045, 0.025, 0.44]);
+      addBeam(drone, taperedBeam, materials.trim, new THREE.Vector3(0, -0.025, 0), new THREE.Vector3(x, -0.025, z), 0.08);
+      addMesh(drone, sphere, materials.trim, [x, 0.01, z], [0.17, 0.12, 0.17]);
+      addMesh(drone, cylinder, materials.accent, [x, 0.12, z], [0.075, 0.1, 0.075]);
+      addMesh(drone, rotorRing, materials.glow, [x, 0.18, z], [0.24, 0.24, 0.24], [Math.PI / 2, 0, 0]);
+      addMesh(drone, rotorBlade, materials.accent, [x, 0.19, z], [1, 1, 1], [Math.PI / 2, 0, 0]);
+      addMesh(drone, rotorBlade, materials.accent, [x, 0.19, z], [1, 1, 1], [Math.PI / 2, Math.PI / 2, 0]);
     }
   }
 
-  addMesh(jet, cylinder, materials.body, [0, 0, -0.05], [0.18, 1.65, 0.18], [Math.PI / 2, 0, 0]);
-  addMesh(jet, cone, materials.body, [0, 0, 1.08], [0.18, 0.62, 0.18], [Math.PI / 2, 0, 0]);
-  addMesh(jet, jetWing, materials.wing, [0, -0.025, 0.02], [1, 1, 1], [Math.PI / 2, 0, 0]);
-  addMesh(jet, box, materials.body, [0, 0, -0.83], [0.94, 0.12, 0.52]);
-  addMesh(jet, box, materials.body, [-0.35, 0.18, -0.88], [0.14, 0.48, 0.4], [0, 0, -0.22]);
-  addMesh(jet, box, materials.body, [0.35, 0.18, -0.88], [0.14, 0.48, 0.4], [0, 0, 0.22]);
-  addMesh(jet, sphere, materials.glass, [0, 0.13, 0.12], [0.15, 0.15, 0.42]);
-  addMesh(jet, cone, materials.marker, [0, 0.02, 1.38], [0.07, 0.16, 0.07], [Math.PI / 2, 0, 0]);
+  addMesh(jet, jetFuselage, materials.body, [0, 0, 0], [1, 1, 1], [Math.PI / 2, 0, 0]);
+  addMesh(jet, jetWing, materials.wing, [0, -0.055, 0], [1, 1, 1], [Math.PI / 2, 0, 0]);
+  addMesh(jet, tailWing, materials.wing, [0, -0.045, -0.78], [0.48, 0.46, 1], [Math.PI / 2, 0, 0]);
+  addMesh(jet, cone, materials.trim, [0, 0.12, -0.82], [0.09, 0.35, 0.12], [Math.PI / 2, 0, 0]);
+  addMesh(jet, sphere, materials.glass, [0, 0.135, 0.24], [0.13, 0.12, 0.38]);
+  addMesh(jet, cone, materials.marker, [0, 0.015, 1.38], [0.055, 0.2, 0.055], [Math.PI / 2, 0, 0]);
+  addMesh(jet, rotorRing, materials.glow, [0, 0, -0.93], [0.1, 0.1, 0.1], [Math.PI / 2, 0, 0]);
 
-  addMesh(car, box, materials.body, [0, -0.06, 0], [1.38, 0.38, 2.12]);
-  addMesh(car, box, materials.trim, [0, 0.25, -0.08], [0.96, 0.52, 1.12]);
-  addMesh(car, box, materials.glass, [0, 0.28, 0.26], [0.87, 0.34, 0.06], [0.34, 0, 0]);
-  addMesh(car, box, materials.glass, [0, 0.28, -0.43], [0.86, 0.34, 0.06], [-0.34, 0, 0]);
-  addMesh(car, box, materials.marker, [0, -0.04, 1.09], [0.62, 0.08, 0.08]);
-  addMesh(car, cone, materials.marker, [0, 0.12, 0.87], [0.1, 0.18, 0.1], [Math.PI / 2, 0, 0]);
+  addMesh(car, carBody, materials.body, [0, 0.09, 0], [1, 1, 1], [Math.PI / 2, 0, 0]);
+  addMesh(car, carCabin, materials.glass, [0, 0.39, -0.02], [1, 1, 1], [Math.PI / 2, 0, 0]);
+  addMesh(car, carRoof, materials.trim, [0, 0.43, -0.02], [1, 1, 1], [Math.PI / 2, 0, 0]);
+  addMesh(car, sphere, materials.glow, [0, 0.06, 1.2], [0.2, 0.045, 0.035]);
   for (const x of [-0.72, 0.72]) {
     for (const z of [-0.65, 0.65]) {
-      addMesh(car, cylinder, materials.rubber, [x, -0.27, z], [0.2, 0.3, 0.3], [0, 0, Math.PI / 2]);
-      addMesh(car, cylinder, materials.accent, [x * 1.12, -0.27, z], [0.1, 0.14, 0.14], [0, 0, Math.PI / 2]);
+      addMesh(car, wheel, materials.rubber, [x, -0.2, z], [0.23, 0.13, 0.23], [0, 0, Math.PI / 2]);
+      addMesh(car, wheel, materials.accent, [x * 1.12, -0.2, z], [0.14, 0.145, 0.14], [0, 0, Math.PI / 2]);
     }
   }
 
@@ -91,6 +161,8 @@ function buildModels(scene, materials) {
     group.visible = false;
     scene.add(group);
   }
+  drone.scale.setScalar(1.16);
+  car.scale.setScalar(1.2);
   return { drone, jet, car };
 }
 
@@ -158,53 +230,41 @@ export async function mountSpatialView(performanceMode, onDispose = () => {}) {
   document.body.append(overlay);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#071014");
-  const camera = new THREE.PerspectiveCamera(54, 1, 0.1, 100);
-  camera.position.set(0, 0.45, 7);
-  camera.lookAt(0, 0, 0);
-  scene.add(new THREE.AmbientLight("#a5c5c0", 1.55));
-  const keyLight = new THREE.DirectionalLight("#e3fff7", 2.2);
+  scene.background = new THREE.Color("#050b0e");
+  scene.fog = new THREE.Fog("#050b0e", 9, 18);
+  const camera = new THREE.PerspectiveCamera(43, 1, 0.1, 100);
+  camera.position.set(0, 1.15, 4.65);
+  camera.lookAt(0, 0, 0.08);
+  scene.add(new THREE.HemisphereLight("#b5d8d1", "#142024", 1.7));
+  const keyLight = new THREE.DirectionalLight("#e3fff7", 2.4);
   keyLight.position.set(-3, 5, 4);
   scene.add(keyLight);
-
-  const nodeGeometry = new THREE.BufferGeometry();
-  const nodePositions = new Float32Array(180 * 3);
-  for (let index = 0; index < 180; index += 1) {
-    const angle = (index / 180) * Math.PI * 2;
-    const radius = 1.7 + Math.sin(angle * 4) * 0.35;
-    nodePositions[index * 3] = Math.cos(angle) * radius;
-    nodePositions[index * 3 + 1] = Math.sin(angle * 2) * 0.65;
-    nodePositions[index * 3 + 2] = Math.sin(angle) * radius;
-  }
-  nodeGeometry.setAttribute("position", new THREE.BufferAttribute(nodePositions, 3));
-  const nodeMaterial = new THREE.PointsMaterial({ color: "#53f5c7", size: 0.045, transparent: true, opacity: 0.58 });
-  scene.add(new THREE.Points(nodeGeometry, nodeMaterial));
-  const referenceRing = new THREE.Mesh(
-    new THREE.TorusGeometry(2.2, 0.008, 4, 128),
-    new THREE.MeshBasicMaterial({ color: "#1d4646", transparent: true, opacity: 0.9 })
-  );
-  referenceRing.rotation.x = Math.PI / 2.5;
-  scene.add(referenceRing);
-  const grid = new THREE.GridHelper(12, 24, "#22564f", "#173439");
-  grid.position.y = -0.82;
+  const rimLight = new THREE.DirectionalLight("#4dddc2", 1.1);
+  rimLight.position.set(3, 2, -4);
+  scene.add(rimLight);
+  const grid = new THREE.GridHelper(8, 24, "#1c514a", "#142d32");
+  grid.material.transparent = true;
+  grid.material.opacity = 0.42;
+  grid.material.depthWrite = false;
+  grid.position.y = -0.55;
   scene.add(grid);
   const xAxis = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-3, -0.81, 0), new THREE.Vector3(3, -0.81, 0)]),
-    new THREE.LineBasicMaterial({ color: "#314e53", transparent: true, opacity: 0.72 })
+    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-2.2, -0.54, 0), new THREE.Vector3(2.2, -0.54, 0)]),
+    new THREE.LineBasicMaterial({ color: "#29454b", transparent: true, opacity: 0.52 })
   );
   const zAxis = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -0.81, -3), new THREE.Vector3(0, -0.81, 3)]),
-    new THREE.LineBasicMaterial({ color: "#53f5c7", transparent: true, opacity: 0.5 })
+    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -0.54, -2.2), new THREE.Vector3(0, -0.54, 2.2)]),
+    new THREE.LineBasicMaterial({ color: "#37786c", transparent: true, opacity: 0.4 })
   );
   scene.add(xAxis, zAxis);
   const materials = {
-    body: makeMaterial("#386b68", { metalness: 0.48 }),
-    trim: makeMaterial("#14282e", { metalness: 0.35 }),
-    accent: makeMaterial("#8eaead", { metalness: 0.72, roughness: 0.36 }),
-    marker: makeMaterial("#ffbf68", { emissive: "#653409", emissiveIntensity: 0.35 }),
-    glow: makeMaterial("#53f5c7", { emissive: "#164c40", emissiveIntensity: 0.8 }),
-    wing: makeMaterial("#315f5c", { metalness: 0.42, side: THREE.DoubleSide }),
-    glass: makeMaterial("#36828b", { metalness: 0.42, roughness: 0.24, transparent: true, opacity: 0.82, side: THREE.DoubleSide }),
+    body: makeMaterial("#477b78", { metalness: 0.72, roughness: 0.31 }),
+    trim: makeMaterial("#14282e", { metalness: 0.58, roughness: 0.38 }),
+    accent: makeMaterial("#a0c4c0", { metalness: 0.82, roughness: 0.25 }),
+    marker: makeMaterial("#ffbf68", { emissive: "#9b4b10", emissiveIntensity: 0.58, metalness: 0.3, roughness: 0.32 }),
+    glow: makeMaterial("#53f5c7", { emissive: "#16745e", emissiveIntensity: 0.9, metalness: 0.35, roughness: 0.28 }),
+    wing: makeMaterial("#315f5c", { metalness: 0.68, roughness: 0.3, side: THREE.DoubleSide }),
+    glass: makeMaterial("#36828b", { metalness: 0.36, roughness: 0.16, transparent: true, opacity: 0.68, side: THREE.DoubleSide }),
     rubber: makeMaterial("#11191b", { roughness: 0.9 })
   };
   const models = buildModels(scene, materials);
