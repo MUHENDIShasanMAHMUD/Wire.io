@@ -6,7 +6,7 @@ import { evaluateRules } from "./core/rules.js";
 import { validateWebSocketUrl } from "./core/websocket-url.js";
 import { CHART_CHANNELS, missingChartChannels } from "./core/telemetry-mapping.js";
 import { interpolateValueTransition } from "./core/chart-interpolation.js";
-import { describeSerialDisconnect, describeWebSocketClose } from "./core/disconnect-reasons.js";
+import { CONNECTION_STATES, createConnectionManager } from "./core/connection-manager.js";
 import { createToastManager } from "./toasts.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -28,12 +28,8 @@ const AUTO_OPEN_KEY = "wire.io.console.auto-open-rx.v1";
 let performanceMode = reducedMotion || hardwareCores <= 4;
 let autoOpenOnRx = true;
 let simulatorPaused = false;
+let importedSession = false;
 let selectedIndex = null;
-let socket = null;
-let serialPort = null;
-let serialReader = null;
-let serialLoop = null;
-let serialWriteQueue = Promise.resolve();
 let spatialView = null;
 let commandConsole = null;
 let consoleMounting = null;
@@ -51,7 +47,7 @@ let streamWindowCount = 0;
 let pendingLines = 0;
 let lastPersistAt = 0;
 let lastSampleReceivedAt = 0;
-const decoder = new TextDecoder();
+let decoder = new TextDecoder();
 const encoder = new TextEncoder();
 let serialText = "";
 let voltageAlarmActive = false;
@@ -75,35 +71,39 @@ function message(text) {
   notice.textContent = text;
 }
 
-function notifyLiveDisconnect(transport, reason, type = "warning") {
-  toastManager.notify({
-    key: "live-disconnected",
-    type,
-    title: `${transport} disconnected`,
-    message: reason,
-    persistent: true,
-    dismissOnOutside: true
-  });
-}
-
-function clearLiveDisconnect() {
-  toastManager.dismiss("live-disconnected");
-}
+let dismissedIncidentId = null;
+let dismissedStallSessionId = null;
+let renderedSessionId = 0;
+const connectionManager = createConnectionManager({
+  onData: handleTransportData,
+  onStateChange: renderConnectionState,
+  onError: (error) => {
+    message(error.message);
+    toastManager.notify({
+      key: "connection-operation-error",
+      type: "error",
+      title: "Connection operation failed",
+      message: error.message
+    });
+  }
+});
 
 function currentTransport() {
-  if (serialPort?.writable) return "WEBSERIAL · WRITABLE";
-  if (socket?.readyState === WebSocket.OPEN) return "WEBSOCKET · OPEN";
-  return simulatorPaused ? "OFFLINE · PAUSED" : "SIMULATOR · RX ONLY";
+  const state = connectionManager.getState();
+  if (state.state !== CONNECTION_STATES.CONNECTED) {
+    return state.state === CONNECTION_STATES.DISCONNECTED
+      ? "OFFLINE · SIMULATOR"
+      : `${state.state} · ${state.transport ?? "LIVE LINK"}`;
+  }
+  return `${state.transport.toUpperCase()} · CONNECTED`;
 }
 
 function spatialSourceLabel() {
+  const state = connectionManager.getState();
   if (selectedIndex !== null) return "TIME TRAVEL / RECORDED";
-  if (serialPort?.readable) return "LIVE STREAM · WEBSERIAL · SIMULATOR PAUSED";
-  if (socket?.readyState === WebSocket.OPEN) return "LIVE STREAM · WEBSOCKET · SIMULATOR PAUSED";
-  if (socket?.readyState === WebSocket.CONNECTING || sourceStatus.textContent.includes("CONNECTING")) {
-    return "CONNECTING · SIMULATOR PAUSED";
-  }
-  if (sourceStatus.textContent === "SESSION IMPORTED") return "RECORDED SESSION";
+  if (state.state === CONNECTION_STATES.CONNECTED) return `LIVE STREAM · ${state.transport.toUpperCase()} · SIMULATOR PAUSED`;
+  if (state.state === CONNECTION_STATES.CONNECTING || state.state === CONNECTION_STATES.RECONNECTING) return `${state.state} · SIMULATOR PAUSED`;
+  if (importedSession) return "RECORDED SESSION";
   if (simulatorPaused) return "SIMULATOR PAUSED · NO LIVE LINK";
   return "SIMULATOR";
 }
@@ -114,7 +114,7 @@ function refreshSpatialView(frame = null) {
     ? buffer.at(Math.min(selectedIndex, buffer.size - 1))
     : frame ?? (buffer.size ? buffer.at(buffer.size - 1) : null);
   let origin = selectedIndex === null ? latestSampleOrigin : "recorded";
-  if (origin === "live" && !serialPort?.readable && socket?.readyState !== WebSocket.OPEN) origin = "recorded";
+  if (origin === "live" && connectionManager.getState().state !== CONNECTION_STATES.CONNECTED) origin = "recorded";
   spatialView.update({
     sample: selectedFrame,
     source: spatialSourceLabel(),
@@ -123,38 +123,79 @@ function refreshSpatialView(frame = null) {
   });
 }
 
-function setSource(name, connected) {
-  if (sourceStatus) sourceStatus.textContent = name;
-  if (statusDot) statusDot.classList.toggle("offline", !connected);
+function renderConnectionState(state) {
+  if (state.sessionId !== renderedSessionId) {
+    serialText = "";
+    decoder = new TextDecoder();
+    renderedSessionId = state.sessionId;
+  }
+  const statusText = state.state === CONNECTION_STATES.CONNECTED
+    ? `CONNECTED · ${state.transport.toUpperCase()} · ${state.intentionalPause ? "PAUSED" : state.health.toUpperCase()}${state.health === "stalled" ? ` · ${state.stalledSeconds}s` : ""}`
+    : state.state === CONNECTION_STATES.RECONNECTING
+      ? `RECONNECTING · ${state.transport.toUpperCase()} · ${state.retryDelayMs > 0 ? `RETRY IN ${Math.ceil(state.retryDelayMs / 1_000)}s` : "RETRYING"}`
+      : state.state === CONNECTION_STATES.CONNECTING
+        ? `CONNECTING · ${state.transport.toUpperCase()}`
+        : importedSession
+          ? "RECORDED SESSION · NO LIVE LINK"
+          : simulatorPaused ? "SIMULATOR PAUSED · NO LIVE LINK" : "SIMULATOR ACTIVE · NO LIVE LINK";
+  sourceStatus.textContent = statusText;
+  sourceStatus.dataset.state = state.state.toLowerCase();
+  sourceStatus.dataset.health = state.health;
+  statusDot.dataset.state = state.state.toLowerCase();
+  statusDot.dataset.health = state.health;
+  statusDot.classList.toggle("offline", state.state !== CONNECTION_STATES.CONNECTED || state.health === "stalled");
+  const targetLabel = state.state === CONNECTION_STATES.DISCONNECTED ? "LAST TARGET" : "TARGET";
+  $("#connection-target").textContent = state.target ? `${targetLabel} · ${state.target}` : "TARGET · NONE";
+  const cancelButton = $("#connection-cancel");
+  cancelButton.hidden = state.state === CONNECTION_STATES.DISCONNECTED;
+  cancelButton.textContent = state.state === CONNECTION_STATES.CONNECTING
+    ? "Cancel connection"
+    : state.state === CONNECTION_STATES.RECONNECTING ? "Cancel reconnect" : "Disconnect";
   commandConsole?.setTransport(currentTransport());
   refreshSpatialView();
+
+  if (state.state === CONNECTION_STATES.CONNECTED) {
+    importedSession = false;
+    toastManager.dismiss("live-disconnected");
+    dismissedIncidentId = null;
+  }
+  if (state.health === "healthy") dismissedStallSessionId = null;
+  if (state.health === "stalled" && state.state === CONNECTION_STATES.CONNECTED && dismissedStallSessionId !== state.sessionId) {
+    toastManager.notify({
+      key: "live-stalled",
+      type: "warning",
+      title: "STREAM STALLED",
+      message: `Warning: No data received for 15s · ${state.stalledSeconds}s since the last data.`,
+      persistent: true,
+      onDismiss: () => { dismissedStallSessionId = state.sessionId; }
+    });
+  } else {
+    toastManager.dismiss("live-stalled");
+  }
+  if (state.state === CONNECTION_STATES.RECONNECTING && state.incidentId > 0 && dismissedIncidentId !== state.incidentId) {
+    const retryStatus = state.retryDelayMs > 0
+      ? `Retry ${state.retryAttempt + 1} in ${Math.ceil(state.retryDelayMs / 1_000)}s.`
+      : `Retry attempt ${state.retryAttempt + 1} is in progress.`;
+    toastManager.notify({
+      key: "live-disconnected",
+      type: "error",
+      title: `${state.transport} disconnected`,
+      message: `${state.reason} Target: ${state.target}. ${retryStatus}`,
+      persistent: true,
+      dismissOnOutside: true,
+      actionLabel: "Cancel reconnect",
+      onAction: () => { void connectionManager.cancel(); },
+      onDismiss: () => { dismissedIncidentId = state.incidentId; }
+    });
+  } else if (state.state === CONNECTION_STATES.DISCONNECTED) {
+    toastManager.dismiss("live-disconnected");
+  }
 }
 
 async function sendConsoleCommand(command) {
-  if (serialPort?.writable) {
-    const port = serialPort;
-    const write = serialWriteQueue.then(async () => {
-      if (serialPort !== port || !port.writable) throw new Error("WebSerial writable stream is no longer available.");
-      const writer = port.writable.getWriter();
-      try {
-        await writer.write(command.bytes);
-      } finally {
-        writer.releaseLock();
-      }
-    });
-    serialWriteQueue = write.catch(() => {});
-    await write;
-    return { sent: true, transport: "WebSerial" };
-  }
-  if (socket?.readyState === WebSocket.OPEN) {
-    if (command.textPayload !== null) socket.send(command.textPayload);
-    else socket.send(command.bytes);
-    return { sent: true, transport: "WebSocket" };
-  }
-  return {
-    sent: false,
-    message: "No writable link is active. Connect WebSerial or WebSocket; simulator mode does not transmit."
-  };
+  const result = await connectionManager.send(command);
+  if (!result.sent) return { ...result, message: `${result.message} Connect WebSerial or WebSocket; simulator mode does not transmit.` };
+  return result;
 }
 
 async function ensureConsole() {
@@ -205,10 +246,11 @@ function recordRx(text, bytes, lines, link, format = "TEXT") {
   });
 }
 
-function isActiveLink(link) {
-  return (link === "WebSocket" && socket?.readyState === WebSocket.OPEN)
-    || (link === "WebSerial" && Boolean(serialPort?.readable));
+function isActiveLink(link, sessionId) {
+  return connectionManager.isActive(link, sessionId);
 }
+
+renderConnectionState(connectionManager.getState());
 
 function setMappingWarning(text) {
   if (mappingWarning === text) return;
@@ -428,7 +470,7 @@ function simulate(time) {
   simFrame = requestAnimationFrame(simulate);
 }
 
-function acceptStreamText(text, byteLength = encoder.encode(text).byteLength, link = "", shouldLog = true) {
+function acceptStreamText(text, byteLength = encoder.encode(text).byteLength, link = "", shouldLog = true, sessionId = null) {
   if (shouldLog) {
     const lines = Math.max(1, text.split(/\r\n|\r|\n/).length);
     const trimmed = text.trimStart();
@@ -437,7 +479,7 @@ function acceptStreamText(text, byteLength = encoder.encode(text).byteLength, li
   }
   if (text.length > MAX_LINE_CHARS) {
     message("Frame rejected: line exceeds the 4 KB limit.");
-    if (isActiveLink(link)) setMappingWarning("Incoming frame exceeds the 4 KB limit and cannot be plotted.");
+    if (isActiveLink(link, sessionId)) setMappingWarning("Incoming frame exceeds the 4 KB limit and cannot be plotted.");
     return;
   }
   const now = Date.now();
@@ -452,13 +494,14 @@ function acceptStreamText(text, byteLength = encoder.encode(text).byteLength, li
   }
   pendingLines += 1;
   parser.parseLine(text).then((response) => {
+    if (link && !isActiveLink(link, sessionId)) return;
     if (response.error) {
       message(`Frame rejected: ${response.error}`);
-      if (isActiveLink(link)) setMappingWarning(`Incoming frame is not supported telemetry: ${response.error}`);
+      if (isActiveLink(link, sessionId)) setMappingWarning(`Incoming frame is not supported telemetry: ${response.error}`);
       return;
     }
     if (response.result) {
-      if (isActiveLink(link)) {
+      if (link && isActiveLink(link, sessionId)) {
         const missing = missingChartChannels(response.result.values);
         if (missing.length) {
           setMappingWarning(`Frame parsed, but chart channels are missing numeric fields: ${missing.join(", ")}.`);
@@ -469,116 +512,48 @@ function acceptStreamText(text, byteLength = encoder.encode(text).byteLength, li
       pushSample(response.result, link ? "live" : "recorded");
     }
   }).catch((error) => {
+    if (link && !isActiveLink(link, sessionId)) return;
     message(`Frame rejected: ${error.message}`);
-    if (isActiveLink(link)) setMappingWarning("Incoming frame could not be parsed as supported telemetry.");
+    if (isActiveLink(link, sessionId)) setMappingWarning("Incoming frame could not be parsed as supported telemetry.");
   }).finally(() => { pendingLines = Math.max(0, pendingLines - 1); });
 }
 
-function stopSocket({ notify = false } = {}) {
-  const connection = socket;
-  if (!connection) return;
-  const wasOpen = connection.readyState === WebSocket.OPEN;
-  socket = null;
-  connection.close();
-  if (notify && wasOpen) notifyLiveDisconnect("WebSocket", "You disconnected the WebSocket link.", "info");
-}
-
-async function disconnectSerial({ notify = false } = {}) {
-  const port = serialPort;
-  const reader = serialReader;
-  const loop = serialLoop;
-  const wasConnected = Boolean(port && reader);
-  serialPort = null;
-  serialReader = null;
-  serialLoop = null;
-  if (reader) {
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
-  }
-  if (loop) {
-    await loop.catch(() => {});
-  }
-  if (port) {
-    await port.close().catch((error) => message(`Serial close failed: ${error.message}`));
-  }
-  if (notify && wasConnected) {
-    notifyLiveDisconnect("WebSerial", "You disconnected the WebSerial device.", "info");
-  }
-}
-
-async function startSerial() {
-  if (!("serial" in navigator)) {
-    message("WebSerial is not supported in this browser. Try a Chromium-based browser over HTTPS.");
+function handleTransportData({ transport, data, sessionId }) {
+  if (transport === "WebSerial") {
+    serialText += decoder.decode(data, { stream: true });
+    if (serialText.length > MAX_LINE_CHARS * 2) {
+      serialText = "";
+      message("Serial input overflow; partial frame discarded.");
+      return;
+    }
+    let newline;
+    while ((newline = serialText.indexOf("\n")) !== -1) {
+      const line = serialText.slice(0, newline).replace(/\r$/, "");
+      serialText = serialText.slice(newline + 1);
+      acceptStreamText(line, encoder.encode(line).byteLength + 1, transport, true, sessionId);
+    }
     return;
   }
-  stopSocket();
-  await disconnectSerial();
-  try {
-    serialPort = await navigator.serial.requestPort();
-    await serialPort.open({ baudRate: 115200 });
-    const reader = serialPort.readable.getReader();
-    const port = serialPort;
-    serialReader = reader;
-    setSource("WEBSERIAL CONNECTED", true);
-    clearLiveDisconnect();
-    toastManager.notify({
-      key: "serial-connected",
-      type: "success",
-      title: "WebSerial connected",
-      message: "Local serial telemetry is active."
-    });
-    $("#simulator-toggle").textContent = "Resume simulator";
-    simulatorPaused = true;
-    serialLoop = (async () => {
-      let readError = null;
-      try {
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          serialText += decoder.decode(value, { stream: true });
-          if (serialText.length > MAX_LINE_CHARS * 2) {
-            serialText = "";
-            message("Serial input overflow; partial frame discarded.");
-            continue;
-          }
-          let newline;
-          while ((newline = serialText.indexOf("\n")) !== -1) {
-            const line = serialText.slice(0, newline).replace(/\r$/, "");
-            serialText = serialText.slice(newline + 1);
-            acceptStreamText(line, encoder.encode(line).byteLength + 1, "WebSerial");
-          }
-        }
-      } catch (error) {
-        readError = error;
-        message(`Serial read failed: ${error.message}`);
-      } finally {
-        if (serialReader === reader) {
-          serialPort = null;
-          reader.releaseLock();
-          serialReader = null;
-          serialLoop = null;
-          setSource("SIMULATOR PAUSED", false);
-          notifyLiveDisconnect("WebSerial", describeSerialDisconnect(readError, { streamEnded: !readError }), readError ? "error" : "warning");
-          void port.close().catch((error) => message(`Serial close failed: ${error.message}`));
-        }
-      }
-    })();
-  } catch (error) {
-    message(`Could not connect serial device: ${error.message}`);
-    toastManager.notify({
-      key: "serial-connect-error",
-      type: "error",
-      title: "WebSerial connection failed",
-      message: error.message
-    });
-    await disconnectSerial();
+  if (typeof data === "string") {
+    acceptStreamText(data, encoder.encode(data).byteLength, transport, true, sessionId);
+  } else if (data instanceof ArrayBuffer && data.byteLength <= MAX_LINE_CHARS) {
+    const bytes = new Uint8Array(data);
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0").toUpperCase()).join(" ");
+    recordRx(`[HEX] ${hex}`, bytes.length, 1, "WebSocket", "HEX");
+    acceptStreamText(decoder.decode(data), bytes.length, "WebSocket", false, sessionId);
+  } else {
+    message("Unsupported or oversized WebSocket frame dropped.");
+    setMappingWarning("WebSocket frame is unsupported or exceeds the 4 KB limit.");
   }
 }
 
 function connectSocket(endpoint) {
-  let url;
   try {
-    url = validateWebSocketUrl(endpoint);
+    const url = validateWebSocketUrl(endpoint);
+    importedSession = false;
+    simulatorPaused = true;
+    $("#simulator-toggle").textContent = "Resume simulator";
+    void connectionManager.connectWebSocket(url.href).catch((error) => message(`Could not connect WebSocket: ${error.message}`));
   } catch (error) {
     message(error.message || "Invalid WebSocket endpoint.");
     toastManager.notify({
@@ -586,66 +561,6 @@ function connectSocket(endpoint) {
       type: "error",
       title: "WebSocket endpoint rejected",
       message: error.message || "Use a permitted ws:// or wss:// endpoint."
-    });
-    return;
-  }
-  stopSocket();
-  disconnectSerial().catch((error) => message(`Serial disconnect failed: ${error.message}`));
-  simulatorPaused = true;
-  $("#simulator-toggle").textContent = "Resume simulator";
-  setSource("WEBSOCKET CONNECTING", false);
-  try {
-    const connection = new WebSocket(url.href);
-    socket = connection;
-    connection.binaryType = "arraybuffer";
-    connection.addEventListener("open", () => {
-      if (socket === connection && connection.readyState === WebSocket.OPEN) {
-        setSource("WEBSOCKET CONNECTED", true);
-        clearLiveDisconnect();
-        message("WebSocket connected. Stream stays in this browser.");
-        toastManager.notify({
-          key: "websocket-connected",
-          type: "success",
-          title: "WebSocket connected",
-          message: "The local telemetry link is open."
-        });
-      }
-    });
-    connection.addEventListener("message", (event) => {
-      if (socket !== connection) return;
-      if (typeof event.data === "string") acceptStreamText(event.data, encoder.encode(event.data).byteLength, "WebSocket");
-      else if (event.data instanceof ArrayBuffer && event.data.byteLength <= MAX_LINE_CHARS) {
-        const bytes = new Uint8Array(event.data);
-        const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0").toUpperCase()).join(" ");
-        recordRx(`[HEX] ${hex}`, bytes.length, 1, "WebSocket", "HEX");
-        acceptStreamText(decoder.decode(event.data), bytes.length, "WebSocket", false);
-      } else {
-        message("Unsupported or oversized WebSocket frame dropped.");
-        setMappingWarning("WebSocket frame is unsupported or exceeds the 4 KB limit.");
-      }
-    });
-    let hadError = false;
-    connection.addEventListener("error", () => {
-      if (socket === connection) {
-        hadError = true;
-        message("WebSocket error. Check the endpoint and local network permissions.");
-        notifyLiveDisconnect("WebSocket", "The browser reported a network or server error; waiting for close details.", "error");
-      }
-    });
-    connection.addEventListener("close", (event) => {
-      if (socket !== connection) return;
-      socket = null;
-      setSource("WEBSOCKET DISCONNECTED", false);
-      notifyLiveDisconnect("WebSocket", describeWebSocketClose(event, hadError), event.wasClean ? "warning" : "error");
-    });
-  } catch {
-    message("Could not create WebSocket connection.");
-    setSource("SIMULATOR PAUSED", false);
-    toastManager.notify({
-      key: "websocket-create-error",
-      type: "error",
-      title: "WebSocket unavailable",
-      message: "The browser could not create a WebSocket connection."
     });
   }
 }
@@ -673,14 +588,21 @@ autoOpenButton.addEventListener("click", () => {
   }
 });
 
-$("#simulator-toggle").addEventListener("click", async () => {
-  stopSocket({ notify: true });
-  if (serialPort) await disconnectSerial({ notify: true });
+$("#simulator-toggle").addEventListener("click", () => {
+  importedSession = false;
   simulatorPaused = !simulatorPaused;
   $("#simulator-toggle").textContent = simulatorPaused ? "Resume simulator" : "Pause simulator";
-  setSource(simulatorPaused ? "SIMULATOR PAUSED" : "SIMULATOR ACTIVE", !simulatorPaused);
+  if (connectionManager.getState().state === CONNECTION_STATES.DISCONNECTED) {
+    renderConnectionState(connectionManager.getState());
+  }
 });
-$("#serial-connect").addEventListener("click", startSerial);
+$("#serial-connect").addEventListener("click", () => {
+  importedSession = false;
+  simulatorPaused = true;
+  $("#simulator-toggle").textContent = "Resume simulator";
+  void connectionManager.connectSerial().catch((error) => message(`Could not connect serial device: ${error.message}`));
+});
+$("#connection-cancel").addEventListener("click", () => { void connectionManager.cancel(); });
 $("#socket-form").addEventListener("submit", (event) => {
   event.preventDefault();
   connectSocket($("#socket-url").value.trim());
@@ -737,13 +659,14 @@ $("#import-file").addEventListener("change", async (event) => {
   try {
     const response = await parser.parseFile(await file.text(), format);
     if (response.error) throw new Error(response.error);
-    stopSocket();
-    await disconnectSerial();
+    await connectionManager.cancel();
     simulatorPaused = true;
+    importedSession = true;
     buffer.replace(response.result);
     selectedIndex = null;
     latestSampleOrigin = "recorded";
-    setSource("SESSION IMPORTED", false);
+    sourceStatus.textContent = "SESSION IMPORTED";
+    renderConnectionState(connectionManager.getState());
     renderLatest();
     $("#time-scrubber").value = String(Math.max(0, buffer.size - 1));
     $("#buffer-count").textContent = `${buffer.size} / ${MAX_SAMPLES.toLocaleString()}`;
@@ -778,27 +701,12 @@ $("#spatial-toggle").addEventListener("click", async () => {
 });
 
 window.addEventListener("resize", resizeCanvas, { passive: true });
-if (navigator.serial) {
-  navigator.serial.addEventListener("disconnect", (event) => {
-    if (serialPort !== event.port) return;
-    const reader = serialReader;
-    serialPort = null;
-    serialReader = null;
-    serialLoop = null;
-    setSource("WEBSERIAL DISCONNECTED", false);
-    notifyLiveDisconnect("WebSerial", describeSerialDisconnect(null, { deviceRemoved: true }), "error");
-    if (reader) {
-      void reader.cancel().catch(() => {}).finally(() => reader.releaseLock());
-    }
-  });
-}
 window.addEventListener("beforeunload", () => {
   cancelAnimationFrame(simFrame);
   cancelAnimationFrame(chartFrame);
   parser.terminate();
   if (spatialView) spatialView.dispose();
-  stopSocket();
-  disconnectSerial().catch(() => {});
+  void connectionManager.destroy();
 });
 
 resizeCanvas();

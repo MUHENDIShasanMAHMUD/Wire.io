@@ -20,13 +20,16 @@ export function describeWebSocketClose({ code, reason, wasClean }, hadError = fa
   return `The WebSocket server closed the connection with code ${code}${serverReason}${cleanStatus}.${errorDetail}`;
 }
 
-export function describeSerialDisconnect(error, { streamEnded = false, deviceRemoved = false } = {}) {
+export function describeSerialDisconnect(error, { streamEnded = false, deviceRemoved = false, phase = "read" } = {}) {
   if (deviceRemoved) return "The WebSerial device was unplugged or disconnected; its port is no longer available.";
   if (error) {
     const name = cleanDetail(error.name || "Error", 60);
     const detail = cleanDetail(error.message, 180);
     if (name === "NetworkError") {
       return `The WebSerial device was unplugged or the port was lost${detail ? ` (${name}: ${detail})` : ` (${name})`}.`;
+    }
+    if (phase === "open") {
+      return `Could not open the WebSerial port${detail ? ` (${name}: ${detail})` : ` (${name})`}.`;
     }
     return `WebSerial read failed${detail ? ` (${name}: ${detail})` : ` (${name})`}.`;
   }

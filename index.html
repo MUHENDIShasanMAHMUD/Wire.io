@@ -68,7 +68,9 @@
       <main class="workspace">
         <aside class="sidebar" aria-label="Telemetry controls">
           <div class="section-label">SOURCE / INPUT</div>
-          <div class="source-status"><span class="live-dot" id="status-dot"></span><span id="source-status">SIMULATOR ACTIVE</span></div>
+          <div class="source-status"><span class="live-dot" id="status-dot" aria-hidden="true"></span><span id="source-status" role="status" aria-live="polite">SIMULATOR ACTIVE</span></div>
+          <p id="connection-target" class="connection-target">TARGET · NONE</p>
+          <button id="connection-cancel" class="control-button connection-cancel" type="button" hidden>Disconnect</button>
           <button id="simulator-toggle" class="control-button active" type="button">Pause simulator</button>
           <button id="serial-connect" class="control-button" type="button">Connect WebSerial</button>
           <form id="socket-form" class="socket-form">

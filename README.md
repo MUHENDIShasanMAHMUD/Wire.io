@@ -30,6 +30,14 @@ The production build is written to `dist/`. Deploy that directory to a static ho
 - The TX/RX console is lazy-loaded from the top bar. It sends UTF-8 text or raw HEX/decimal bytes over an open WebSerial/WebSocket transport, keeps a bounded 500-entry local log, and stores custom macros only in localStorage after confirmation. Command history is memory-only for the current page session.
 - Connection, mismatch, and error notifications stay at the lower-left and avoid repeated per-frame activity toasts. Live RX/TX counts remain in the console header and its bounded log. The console can auto-open on RX (configurable in the source controls); manual close and paused-view choices are respected. Its header supports pointer/touch dragging, viewport clamping, and a center/reset control. Linked telemetry with invalid structure or missing chart channels raises a persistent mapping warning that clears when a complete mapped frame arrives.
 
+## Connection lifecycle
+
+`src/core/connection-manager.js` owns the WebSocket/WebSerial resource, lifecycle state, retry and stall timers, and emits state snapshots through `subscribe()`. It exposes `connectWebSocket()`, `connectSerial()`, `send()`, `setIntentionalPause()`, `cancel()`, and `destroy()`. Each connection attempt gets a monotonic session token; callbacks from older attempts are ignored. Unexpected failures retry with a 1s, 2s, 4s, then capped 5s delay. The 15s no-data threshold only changes health to `stalled`; it never closes an otherwise-open transport, and the warning clears on new input.
+
+The source badge shows the transport state and target endpoint or available USB vendor/product IDs plus baud rate. Its persistent reconnect alert includes the failure reason and retry countdown, and offers both dismissal and cancellation. `STOP`/`START` text commands pause/resume stall detection without affecting link state.
+
+Teardown removes per-WebSocket listeners before closing the socket and uses the WebSocket close event's code/reason for unexpected-close messaging. WebSerial teardown invalidates the session before awaiting `reader.cancel()`, releases the reader lock, and closes an opened port; a device `disconnect` event and a completed/erroring `read()` enter the same retry path. This order, together with the session token, prevents late `read()`/`open()` completions from reviving a cancelled or replaced connection.
+
 ## Security and hosting notes
 
 Input size, nesting, field count, pending parser work, and stream rate are bounded. Parsed records reject prototype-related keys and rendered stream values are inserted as text. WebSocket protocols are checked and URLs with embedded username/password are rejected.

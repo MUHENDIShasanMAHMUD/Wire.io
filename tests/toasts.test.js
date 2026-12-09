@@ -105,6 +105,8 @@ describe("live disconnect reasons", () => {
       .toBe("The WebSerial device was unplugged or the port was lost (NetworkError: The device has been lost.).");
     expect(describeSerialDisconnect({ name: "TypeError", message: "Stream failed." }))
       .toBe("WebSerial read failed (TypeError: Stream failed.).");
+    expect(describeSerialDisconnect({ name: "NotAllowedError", message: "Permission denied." }, { phase: "open" }))
+      .toBe("Could not open the WebSerial port (NotAllowedError: Permission denied.).");
   });
 });
 
@@ -139,9 +141,32 @@ describe("persistent disconnect toast", () => {
     expect(outsideTarget.parentNode).toBeNull();
   });
 
+  it("keeps clicks inside active and invokes the reconnect action", () => {
+    const documentRef = new FakeDocument();
+    const manager = createToastManager(documentRef);
+    const action = vi.fn();
+    manager.notify({
+      key: "live-disconnected",
+      title: "WebSocket disconnected",
+      message: "Retrying.",
+      persistent: true,
+      dismissOnOutside: true,
+      actionLabel: "Cancel reconnect",
+      onAction: action
+    });
+    const region = documentRef.body.children[0];
+    const toast = region.children[0];
+
+    documentRef.dispatch("pointerdown", { target: toast.children[1] });
+    toast.children[1].dispatch("click");
+
+    expect(region.children).toHaveLength(1);
+    expect(action).toHaveBeenCalledOnce();
+  });
+
   it("dismisses from the close button and supports Escape", () => {
     const first = createPersistentDisconnectToast();
-    const closeButton = first.region.children[0].children[1];
+    const closeButton = first.region.children[0].children.at(-1);
     closeButton.dispatch("click");
     expect(first.region.children).toHaveLength(0);
 
