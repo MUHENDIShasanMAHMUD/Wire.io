@@ -7,7 +7,7 @@ import { encodeCommand, MAX_COMMAND_BYTES } from "../src/core/command-codec.js";
 import { ConsoleLogBuffer, MAX_CONSOLE_ENTRIES } from "../src/core/console-log.js";
 import { CHART_CHANNELS, missingChartChannels } from "../src/core/telemetry-mapping.js";
 import { interpolateValueTransition } from "../src/core/chart-interpolation.js";
-import { describeSpatialData } from "../src/core/spatial-status.js";
+import { describeSpatialData, updateSpatialTargets } from "../src/core/spatial-status.js";
 
 describe("telemetry parser", () => {
   it("parses JSON and key-value frames into finite numeric values", () => {
@@ -93,6 +93,24 @@ describe("spatial telemetry status", () => {
     const recorded = describeSpatialData({ ax: 0.1, ay: 0.2, az: 0.3 }, "recorded");
     expect(recorded.label).toBe("RECORDED AXES (ax, ay, az) · NOT LIVE");
     expect(recorded.drivesField).toBe(true);
+  });
+
+  it("maps complete axes to bounded position and orientation targets", () => {
+    const position = { values: null, set(x, y, z) { this.values = [x, y, z]; } };
+    const rotation = { values: null, set(x, y, z) { this.values = [x, y, z]; } };
+    const axes = { ax: 3, ay: 0, az: 1 };
+    updateSpatialTargets(position, rotation, axes, {}, true);
+    expect(position.values).toEqual([0.65, 0, 0.325]);
+    expect(rotation.values[0]).toBeCloseTo(-Math.atan2(3, 1));
+    expect(rotation.values.slice(1)).toEqual([0, 0]);
+  });
+
+  it("keeps partial axes neutral while accepting finite explicit Euler values", () => {
+    const position = { values: null, set(x, y, z) { this.values = [x, y, z]; } };
+    const rotation = { values: null, set(x, y, z) { this.values = [x, y, z]; } };
+    updateSpatialTargets(position, rotation, { ax: 0.4, ay: null, az: 1 }, { roll: 4, yaw: -0.5 }, false);
+    expect(position.values).toEqual([0, 0, 0]);
+    expect(rotation.values).toEqual([0, -0.5, Math.PI]);
   });
 });
 

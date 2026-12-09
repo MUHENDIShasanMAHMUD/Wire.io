@@ -127,6 +127,9 @@ td:first-child { color: #70898b; }
 .spatial-panel { width: min(840px, 100%); height: min(580px, 85vh); display: flex; flex-direction: column; overflow: hidden; border: 1px solid #28534f; background: #071014; }
 .spatial-head { min-height: 50px; padding: 0 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid #1b3938; color: var(--teal); font: 10px var(--mono); }
 .spatial-head button { border: 0; background: none; color: #aec4c1; cursor: pointer; font-size: 20px; }
+.spatial-model-control { display: flex; align-items: center; gap: 8px; color: #71888b; font: 8px var(--mono); letter-spacing: .08em; }
+.spatial-model-select { min-width: 92px; height: 30px; padding: 0 8px; border: 1px solid #294148; border-radius: 0; background: #091216; color: #dce8e7; font: 9px var(--mono); }
+.spatial-model-select:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
 .spatial-status { padding: 11px 16px 0; display: flex; align-items: flex-start; flex-wrap: wrap; gap: 7px; }
 .spatial-badge { max-width: 100%; padding: 6px 8px; border: 1px solid #294148; color: #b7c8c6; background: #0a1418; font: 8px/1.5 var(--mono); overflow-wrap: anywhere; }
 .spatial-source[data-state="live"], .spatial-data[data-state="live"] { border-color: rgba(83, 245, 199, .48); color: #75f3ce; background: rgba(83, 245, 199, .07); }
@@ -208,6 +211,12 @@ td:first-child { color: #70898b; }
 @keyframes toast-enter { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes toast-pulse { 50% { box-shadow: 0 10px 32px rgba(255, 191, 104, .18); } }
 @media (max-width: 620px) {
+  .spatial-overlay { padding: 10px; }
+  .spatial-panel { width: 100%; height: 90vh; }
+  .spatial-head { flex-wrap: wrap; padding: 8px 10px; }
+  .spatial-head > span { flex: 1; }
+  .spatial-model-control { order: 3; flex: 1; }
+  .spatial-model-select { flex: 1; }
   .wire-console { inset: 8px; width: auto; max-height: none; }
   .wire-console.wire-console-centered { inset: 8px; width: auto; height: auto; max-height: none; transform: none; }
   .console-output { flex: 1; max-height: none; }

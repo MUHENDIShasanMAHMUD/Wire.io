@@ -50,3 +50,28 @@ export function describeSpatialData(values, origin) {
     label: `NON-SPATIAL / PARTIAL DATA · RECORDED · ${missingText}`
   };
 }
+
+export function updateSpatialTargets(positionTarget, rotationTarget, axes, values, drivesField) {
+  const ax = axes?.ax;
+  const ay = axes?.ay;
+  const az = axes?.az;
+  const completeAxes = drivesField && Number.isFinite(ax) && Number.isFinite(ay) && Number.isFinite(az);
+  if (completeAxes) {
+    const scale = 0.65 / 2;
+    positionTarget.set(
+      Math.max(-2, Math.min(2, ax)) * scale,
+      Math.max(-2, Math.min(2, ay)) * scale,
+      Math.max(-2, Math.min(2, az)) * scale
+    );
+  } else {
+    positionTarget.set(0, 0, 0);
+  }
+
+  const derivedRoll = completeAxes ? Math.atan2(ay, az) : 0;
+  const derivedPitch = completeAxes ? Math.atan2(-ax, Math.hypot(ay, az)) : 0;
+  const roll = Number.isFinite(values?.roll) ? values.roll : derivedRoll;
+  const pitch = Number.isFinite(values?.pitch) ? values.pitch : derivedPitch;
+  const yaw = Number.isFinite(values?.yaw) ? values.yaw : 0;
+  const limitAngle = (angle) => Math.max(-Math.PI, Math.min(Math.PI, angle));
+  rotationTarget.set(limitAngle(pitch), limitAngle(yaw), limitAngle(roll));
+}
