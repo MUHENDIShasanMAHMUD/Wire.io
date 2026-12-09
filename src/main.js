@@ -6,6 +6,7 @@ import { evaluateRules } from "./core/rules.js";
 import { validateWebSocketUrl } from "./core/websocket-url.js";
 import { CHART_CHANNELS, missingChartChannels } from "./core/telemetry-mapping.js";
 import { interpolateValueTransition } from "./core/chart-interpolation.js";
+import { describeSerialDisconnect, describeWebSocketClose } from "./core/disconnect-reasons.js";
 import { createToastManager } from "./toasts.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -72,6 +73,21 @@ autoOpenButton.textContent = `Auto-open console on RX · ${autoOpenOnRx ? "ON" :
 
 function message(text) {
   notice.textContent = text;
+}
+
+function notifyLiveDisconnect(transport, reason, type = "warning") {
+  toastManager.notify({
+    key: "live-disconnected",
+    type,
+    title: `${transport} disconnected`,
+    message: reason,
+    persistent: true,
+    dismissOnOutside: true
+  });
+}
+
+function clearLiveDisconnect() {
+  toastManager.dismiss("live-disconnected");
 }
 
 function currentTransport() {
@@ -458,35 +474,35 @@ function acceptStreamText(text, byteLength = encoder.encode(text).byteLength, li
   }).finally(() => { pendingLines = Math.max(0, pendingLines - 1); });
 }
 
-function stopSocket() {
-  if (socket) {
-    socket.close();
-    socket = null;
-  }
+function stopSocket({ notify = false } = {}) {
+  const connection = socket;
+  if (!connection) return;
+  const wasOpen = connection.readyState === WebSocket.OPEN;
+  socket = null;
+  connection.close();
+  if (notify && wasOpen) notifyLiveDisconnect("WebSocket", "You disconnected the WebSocket link.", "info");
 }
 
-async function disconnectSerial() {
-  const wasConnected = Boolean(serialPort);
-  if (serialReader) {
-    await serialReader.cancel().catch(() => {});
-    serialReader.releaseLock();
-    serialReader = null;
+async function disconnectSerial({ notify = false } = {}) {
+  const port = serialPort;
+  const reader = serialReader;
+  const loop = serialLoop;
+  const wasConnected = Boolean(port && reader);
+  serialPort = null;
+  serialReader = null;
+  serialLoop = null;
+  if (reader) {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  if (serialLoop) {
-    await serialLoop.catch(() => {});
-    serialLoop = null;
+  if (loop) {
+    await loop.catch(() => {});
   }
-  if (serialPort) {
-    await serialPort.close().catch((error) => message(`Serial close failed: ${error.message}`));
-    serialPort = null;
+  if (port) {
+    await port.close().catch((error) => message(`Serial close failed: ${error.message}`));
   }
-  if (wasConnected) {
-    toastManager.notify({
-      key: "serial-disconnected",
-      type: "info",
-      title: "WebSerial disconnected",
-      message: "The serial link is closed."
-    });
+  if (notify && wasConnected) {
+    notifyLiveDisconnect("WebSerial", "You disconnected the WebSerial device.", "info");
   }
 }
 
@@ -501,8 +517,10 @@ async function startSerial() {
     serialPort = await navigator.serial.requestPort();
     await serialPort.open({ baudRate: 115200 });
     const reader = serialPort.readable.getReader();
+    const port = serialPort;
     serialReader = reader;
     setSource("WEBSERIAL CONNECTED", true);
+    clearLiveDisconnect();
     toastManager.notify({
       key: "serial-connected",
       type: "success",
@@ -512,6 +530,7 @@ async function startSerial() {
     $("#simulator-toggle").textContent = "Resume simulator";
     simulatorPaused = true;
     serialLoop = (async () => {
+      let readError = null;
       try {
         while (true) {
           const { value, done } = await reader.read();
@@ -530,19 +549,17 @@ async function startSerial() {
           }
         }
       } catch (error) {
+        readError = error;
         message(`Serial read failed: ${error.message}`);
       } finally {
         if (serialReader === reader) {
+          serialPort = null;
           reader.releaseLock();
           serialReader = null;
           serialLoop = null;
           setSource("SIMULATOR PAUSED", false);
-          toastManager.notify({
-            key: "serial-disconnected",
-            type: "warning",
-            title: "WebSerial disconnected",
-            message: "The serial stream ended unexpectedly."
-          });
+          notifyLiveDisconnect("WebSerial", describeSerialDisconnect(readError, { streamEnded: !readError }), readError ? "error" : "warning");
+          void port.close().catch((error) => message(`Serial close failed: ${error.message}`));
         }
       }
     })();
@@ -584,6 +601,7 @@ function connectSocket(endpoint) {
     connection.addEventListener("open", () => {
       if (socket === connection && connection.readyState === WebSocket.OPEN) {
         setSource("WEBSOCKET CONNECTED", true);
+        clearLiveDisconnect();
         message("WebSocket connected. Stream stays in this browser.");
         toastManager.notify({
           key: "websocket-connected",
@@ -606,27 +624,19 @@ function connectSocket(endpoint) {
         setMappingWarning("WebSocket frame is unsupported or exceeds the 4 KB limit.");
       }
     });
+    let hadError = false;
     connection.addEventListener("error", () => {
       if (socket === connection) {
+        hadError = true;
         message("WebSocket error. Check the endpoint and local network permissions.");
-        toastManager.notify({
-          key: "websocket-error",
-          type: "error",
-          title: "WebSocket error",
-          message: "Check the endpoint and local network permissions."
-        });
+        notifyLiveDisconnect("WebSocket", "The browser reported a network or server error; waiting for close details.", "error");
       }
     });
-    connection.addEventListener("close", () => {
+    connection.addEventListener("close", (event) => {
       if (socket !== connection) return;
       socket = null;
       setSource("WEBSOCKET DISCONNECTED", false);
-      toastManager.notify({
-        key: "websocket-disconnected",
-        type: "info",
-        title: "WebSocket disconnected",
-        message: "The WebSocket link is closed."
-      });
+      notifyLiveDisconnect("WebSocket", describeWebSocketClose(event, hadError), event.wasClean ? "warning" : "error");
     });
   } catch {
     message("Could not create WebSocket connection.");
@@ -664,8 +674,8 @@ autoOpenButton.addEventListener("click", () => {
 });
 
 $("#simulator-toggle").addEventListener("click", async () => {
-  stopSocket();
-  if (serialPort) await disconnectSerial();
+  stopSocket({ notify: true });
+  if (serialPort) await disconnectSerial({ notify: true });
   simulatorPaused = !simulatorPaused;
   $("#simulator-toggle").textContent = simulatorPaused ? "Resume simulator" : "Pause simulator";
   setSource(simulatorPaused ? "SIMULATOR PAUSED" : "SIMULATOR ACTIVE", !simulatorPaused);
@@ -768,6 +778,20 @@ $("#spatial-toggle").addEventListener("click", async () => {
 });
 
 window.addEventListener("resize", resizeCanvas, { passive: true });
+if (navigator.serial) {
+  navigator.serial.addEventListener("disconnect", (event) => {
+    if (serialPort !== event.port) return;
+    const reader = serialReader;
+    serialPort = null;
+    serialReader = null;
+    serialLoop = null;
+    setSource("WEBSERIAL DISCONNECTED", false);
+    notifyLiveDisconnect("WebSerial", describeSerialDisconnect(null, { deviceRemoved: true }), "error");
+    if (reader) {
+      void reader.cancel().catch(() => {}).finally(() => reader.releaseLock());
+    }
+  });
+}
 window.addEventListener("beforeunload", () => {
   cancelAnimationFrame(simFrame);
   cancelAnimationFrame(chartFrame);
